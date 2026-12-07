@@ -66,7 +66,11 @@ export function buildBillingText(payload: BillingPayload): string {
     lines.push(`*${residentName}*`);
     lines.push(`Unit: *Blok ${resident.blok} No. ${resident.noRumah}* (${resident.id})`);
     lines.push(`--------------------------------`);
-    lines.push(`*Rincian Iuran Belum Dibayar:*`);
+    lines.push(
+      items.length > 1
+        ? `*Rincian Tunggakan (${items.length} Bulan):*`
+        : `*Rincian Iuran Belum Dibayar:*`,
+    );
     for (const item of items) {
       lines.push(`• ${formatPeriodLabel(item.period)} : ${formatRupiah(item.amount)}`);
     }

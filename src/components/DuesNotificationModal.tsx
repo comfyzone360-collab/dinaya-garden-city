@@ -1,0 +1,362 @@
+import {
+  AlertCircle,
+  AlertTriangle,
+  Bell,
+  BellRing,
+  MessageCircle,
+  Receipt,
+  Search,
+  X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { buildWhatsAppUrl, type BillingPayload } from '../lib/billing.ts';
+import { formatPeriodLabel, formatRupiah } from '../lib/format.ts';
+import type { CommunitySettings, Resident } from '../types.ts';
+
+export interface ArrearsNotificationItem {
+  resident: Resident;
+  unpaidMonths: string[];
+  totalDue: number;
+  isOverdueMoreThanOneMonth: boolean;
+}
+
+type NotificationTab = 'nunggak' | 'belum' | 'semua';
+
+interface DuesNotificationModalProps {
+  open: boolean;
+  selectedPeriod: string;
+  items: ArrearsNotificationItem[];
+  settings: CommunitySettings;
+  isPengurus: boolean;
+  onClose: () => void;
+  onPayResident: (resident: Resident, monthsCount: number) => void;
+  onOpenBilling: (payload: BillingPayload) => void;
+}
+
+export function DuesNotificationModal({
+  open,
+  selectedPeriod,
+  items,
+  settings,
+  isPengurus,
+  onClose,
+  onPayResident,
+  onOpenBilling,
+}: DuesNotificationModalProps) {
+  const overdueMoreThanOne = useMemo(
+    () => items.filter((item) => item.isOverdueMoreThanOneMonth),
+    [items],
+  );
+  const unpaidCurrentOnly = useMemo(
+    () => items.filter((item) => !item.isOverdueMoreThanOneMonth),
+    [items],
+  );
+
+  const [tab, setTab] = useState<NotificationTab>(() =>
+    overdueMoreThanOne.length > 0 ? 'nunggak' : 'belum',
+  );
+  const [blockFilter, setBlockFilter] = useState<string>('SEMUA');
+  const [query, setQuery] = useState('');
+  const [browserNotifStatus, setBrowserNotifStatus] = useState<string>('');
+
+  const blocks = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of items) {
+      if (item.resident.blok) set.add(item.resident.blok);
+    }
+    return Array.from(set).sort();
+  }, [items]);
+
+  const activeList = useMemo(() => {
+    const source =
+      tab === 'nunggak'
+        ? overdueMoreThanOne
+        : tab === 'belum'
+          ? unpaidCurrentOnly
+          : items;
+    const q = query.trim().toLowerCase();
+    return source.filter((item) => {
+      if (blockFilter !== 'SEMUA' && item.resident.blok !== blockFilter) return false;
+      if (!q) return true;
+      return (
+        item.resident.id.toLowerCase().includes(q) ||
+        item.resident.namaKonsumen.toLowerCase().includes(q) ||
+        item.resident.namaPengontrak.toLowerCase().includes(q)
+      );
+    });
+  }, [tab, overdueMoreThanOne, unpaidCurrentOnly, items, blockFilter, query]);
+
+  if (!open) return null;
+
+  const handleBrowserNotify = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserNotifStatus('Browser tidak mendukung notifikasi perangkat.');
+      return;
+    }
+    try {
+      const permission =
+        Notification.permission === 'granted'
+          ? 'granted'
+          : await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setBrowserNotifStatus('Izin notifikasi perangkat ditolak browser.');
+        return;
+      }
+      const title =
+        overdueMoreThanOne.length > 0
+          ? `Dinaya: ${overdueMoreThanOne.length} warga nunggak > 1 bulan`
+          : `Dinaya: ${items.length} warga belum bayar (${formatPeriodLabel(selectedPeriod)})`;
+      const body =
+        overdueMoreThanOne.length > 0
+          ? `${items.length} unit belum lunas hingga ${formatPeriodLabel(selectedPeriod)}.`
+          : `Segera kirim pengingat billing WhatsApp ke warga yang belum membayar.`;
+      new Notification(title, { body, icon: '/logo-dinaya.png' });
+      setBrowserNotifStatus('Notifikasi pengingat berhasil dikirim ke perangkat.');
+    } catch {
+      setBrowserNotifStatus('Notifikasi browser dibatasi pada mode iframe ini.');
+    }
+  };
+
+  const makeBillingPayload = (item: ArrearsNotificationItem): BillingPayload => ({
+    kind: 'invoice',
+    receiptNo: `TAG-${item.resident.id}-${selectedPeriod}`,
+    resident: item.resident,
+    items: item.unpaidMonths.map((p) => ({
+      period: p,
+      amount: settings.monthlyDuesAmount,
+    })),
+    settings,
+  });
+
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 top-[58px] sm:top-[62px] z-40 flex items-end justify-center bg-slate-900/45 p-0 sm:items-center sm:p-4 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="notif-modal-title"
+    >
+      <div className="flex max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white shadow-xl">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+              <Bell className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 id="notif-modal-title" className="font-display text-lg font-bold text-slate-900">
+                Notifikasi Iuran & Tunggakan
+              </h2>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                <span>Periode s.d. {formatPeriodLabel(selectedPeriod)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-red-700">
+                  {overdueMoreThanOne.length} nunggak &gt; 1 bln
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{items.length} total belum lunas</span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Filter & Controls */}
+        <div className="space-y-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3.5 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex w-full sm:w-auto rounded-lg bg-slate-200/70 p-1">
+              <button
+                type="button"
+                onClick={() => setTab('nunggak')}
+                className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  tab === 'nunggak'
+                    ? 'bg-white text-red-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Nunggak &gt; 1 Bln ({overdueMoreThanOne.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('belum')}
+                className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  tab === 'belum'
+                    ? 'bg-white text-amber-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Belum Bayar ({unpaidCurrentOnly.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('semua')}
+                className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  tab === 'semua'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Semua ({items.length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleBrowserNotify()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+            >
+              <BellRing className="h-3.5 w-3.5 text-teal-700" />
+              <span>Tes Notifikasi HP/PC</span>
+            </button>
+          </div>
+
+          {browserNotifStatus && (
+            <p className="text-xs font-medium text-teal-800">{browserNotifStatus}</p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={blockFilter}
+              onChange={(e) => setBlockFilter(e.target.value)}
+              aria-label="Filter Blok"
+              className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
+            >
+              <option value="SEMUA">Semua Blok</option>
+              {blocks.map((b) => (
+                <option key={b} value={b}>
+                  Blok {b}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Cari unit atau nama warga..."
+                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* List */}
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          {activeList.length === 0 ? (
+            <div className="p-10 text-center space-y-1.5">
+              <div className="text-sm font-semibold text-slate-800">
+                {tab === 'nunggak'
+                  ? 'Tidak ada warga yang menunggak lebih dari 1 bulan.'
+                  : 'Tidak ada data tunggakan pada filter ini.'}
+              </div>
+              <p className="text-xs text-slate-500">
+                Periode penagihan dimulai dari Desember 2026 s.d. {formatPeriodLabel(selectedPeriod)}.
+              </p>
+            </div>
+          ) : (
+            activeList.map((item) => {
+              const { resident, unpaidMonths, totalDue, isOverdueMoreThanOneMonth } = item;
+              const displayName = resident.namaPengontrak || resident.namaKonsumen;
+              const billingPayload = makeBillingPayload(item);
+              const waUrl = buildWhatsAppUrl(billingPayload);
+              const periodSummary =
+                unpaidMonths.length === 1
+                  ? formatPeriodLabel(unpaidMonths[0])
+                  : `${formatPeriodLabel(unpaidMonths[0])} – ${formatPeriodLabel(unpaidMonths[unpaidMonths.length - 1])}`;
+
+              return (
+                <div
+                  key={resident.id}
+                  className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-mono-tabular text-xs font-bold text-slate-900">
+                        {resident.id}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="text-sm font-semibold text-slate-900 truncate">
+                        {displayName}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      {isOverdueMoreThanOneMonth ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>Nunggak {unpaidMonths.length} bulan</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>Belum bayar 1 bulan</span>
+                        </span>
+                      )}
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="text-slate-600">{periodSummary}</span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="font-mono-tabular font-bold text-slate-900">
+                        {formatRupiah(totalDue)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isPengurus && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#15803D] whitespace-nowrap"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>Kirim WA</span>
+                      </a>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenBilling(billingPayload)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                    >
+                      <Receipt className="h-3.5 w-3.5 text-slate-600" />
+                      <span>{isPengurus ? 'Billing' : 'Lihat Tagihan'}</span>
+                    </button>
+
+                    {isPengurus && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onPayResident(resident, unpaidMonths.length);
+                        }}
+                        className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                      >
+                        Bayar Iuran
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -17,6 +17,9 @@ interface SpreadsheetModalProps {
   onConnectSpreadsheet: (urlOrId: string) => void;
   onSyncFromSheet: () => void;
   onPushToSheet: () => void;
+  onConnectAppsScript: (appsScriptUrl: string) => void;
+  onPullAppsScript: (appsScriptUrl: string) => void;
+  onPushAppsScript: (appsScriptUrl: string) => void;
   onSaveSettings: (
     nextSettings: Partial<CommunitySettings>,
     nextAllowedEmails: string[],
@@ -36,10 +39,17 @@ export function SpreadsheetModal({
   onConnectSpreadsheet,
   onSyncFromSheet,
   onPushToSheet,
+  onConnectAppsScript,
+  onPullAppsScript,
+  onPushAppsScript,
   onSaveSettings,
 }: SpreadsheetModalProps) {
   const [newTitle, setNewTitle] = useState('Database Kas Dinaya Garden City');
   const [existingUrl, setExistingUrl] = useState('');
+  const [appsScriptUrl, setAppsScriptUrl] = useState(
+    state.spreadsheet.appsScriptUrl ||
+      'https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec',
+  );
   const [duesAmount, setDuesAmount] = useState(String(state.settings.monthlyDuesAmount));
   const [treasurerName, setTreasurerName] = useState(state.settings.treasurerName);
   const [bankInfo, setBankInfo] = useState(state.settings.bankInfo);
@@ -49,6 +59,10 @@ export function SpreadsheetModal({
 
   useEffect(() => {
     if (open) {
+      setAppsScriptUrl(
+        state.spreadsheet.appsScriptUrl ||
+          'https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec',
+      );
       setDuesAmount(String(state.settings.monthlyDuesAmount));
       setTreasurerName(state.settings.treasurerName);
       setBankInfo(state.settings.bankInfo);
@@ -57,6 +71,7 @@ export function SpreadsheetModal({
     }
   }, [
     open,
+    state.spreadsheet.appsScriptUrl,
     state.settings.monthlyDuesAmount,
     state.settings.treasurerName,
     state.settings.bankInfo,
@@ -250,6 +265,55 @@ export function SpreadsheetModal({
                     className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                   >
                     Hubungkan Spreadsheet
+                  </button>
+                </div>
+              </section>
+
+              {/* Google Apps Script Web App (/exec) */}
+              <section className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                <div>
+                  <h4 className="font-display text-sm font-bold text-slate-900">
+                    Endpoint Google Apps Script (/exec)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Pastikan akses deployment Apps Script diatur ke{' '}
+                    <span className="font-semibold text-slate-700">Siapa saja (Anyone)</span> agar
+                    sinkronisasi langsung berjalan.
+                  </p>
+                </div>
+                <input
+                  type="url"
+                  value={appsScriptUrl}
+                  onChange={(e) => setAppsScriptUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!appsScriptUrl.trim()}
+                    onClick={() => onConnectAppsScript(appsScriptUrl.trim())}
+                    className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  >
+                    Hubungkan Apps Script
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!appsScriptUrl.trim()}
+                    onClick={() => onPullAppsScript(appsScriptUrl.trim())}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-teal-700" />
+                    <span>Tarik via Apps Script</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!appsScriptUrl.trim()}
+                    onClick={() => onPushAppsScript(appsScriptUrl.trim())}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5 text-slate-600" />
+                    <span>Kirim via Apps Script</span>
                   </button>
                 </div>
               </section>

@@ -357,6 +357,7 @@ export async function writeLedgerTabsToSheet(
   spreadsheetId: string,
   store: PersistedStore,
 ): Promise<void> {
+  if (!spreadsheetId) return;
   await Promise.all([
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.DUES, serializeDues(store.duesPayments)),
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_MASUK, serializeKasMasuk(store.transactions)),
@@ -371,6 +372,7 @@ export async function writeResidentsTabToSheet(
   residents: Resident[],
   auditLogs?: AuditLogEntry[],
 ): Promise<void> {
+  if (!spreadsheetId) return;
   const tasks: Promise<void>[] = [
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.RESIDENTS, serializeResidents(residents)),
   ];
@@ -388,6 +390,7 @@ export async function writeSettingsTabToSheet(
   settings: CommunitySettings,
   auditLogs?: AuditLogEntry[],
 ): Promise<void> {
+  if (!spreadsheetId) return;
   const tasks: Promise<void>[] = [
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.SETTINGS, serializeSettings(settings)),
   ];
@@ -404,6 +407,7 @@ export async function writeAuditTabToSheet(
   spreadsheetId: string,
   auditLogs: AuditLogEntry[],
 ): Promise<void> {
+  if (!spreadsheetId) return;
   await clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs));
 }
 
@@ -622,3 +626,155 @@ export async function readStoreFromSheet(
     hadExistingData,
   };
 }
+
+export function isValidAppsScriptUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'script.google.com' &&
+      /^\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface AppsScriptResponse {
+  ok?: boolean;
+  error?: string;
+  spreadsheetId?: string;
+  spreadsheetUrl?: string;
+  title?: string;
+  syncedAt?: string;
+  data?: {
+    residents?: Resident[];
+    duesPayments?: DuesPayment[];
+    transactions?: CashTransaction[];
+    auditLogs?: AuditLogEntry[];
+    settings?: CommunitySettings;
+    hadExistingData?: boolean;
+  };
+}
+
+async function callAppsScript(
+  appsScriptUrl: string,
+  action: string,
+  payload?: unknown,
+): Promise<AppsScriptResponse> {
+  if (!isValidAppsScriptUrl(appsScriptUrl)) {
+    throw new Error(
+      'URL Google Apps Script tidak valid. Harus berupa https://script.google.com/macros/s/.../exec',
+    );
+  }
+
+  const res = await fetch(appsScriptUrl.trim(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({ action, payload }),
+    redirect: 'follow',
+  });
+
+  const text = await res.text();
+  if (
+    res.url.includes('accounts.google.com') ||
+    text.trim().startsWith('<!DOCTYPE') ||
+    text.trim().startsWith('<html')
+  ) {
+    const err = new Error(
+      'Deployment Apps Script meminta login Google. Di editor Apps Script: klik Deploy -> Kelola deployment -> ubah "Yang memiliki akses" menjadi "Siapa saja" (Anyone).',
+    ) as Error & { status?: number };
+    err.status = 403;
+    throw err;
+  }
+
+  let parsed: AppsScriptResponse;
+  try {
+    parsed = JSON.parse(text) as AppsScriptResponse;
+  } catch {
+    throw new Error(`Respons Apps Script tidak valid (HTTP ${res.status}).`);
+  }
+
+  if (!res.ok || parsed.ok === false) {
+    throw new Error(parsed.error || `Gagal menjalankan Apps Script (HTTP ${res.status}).`);
+  }
+
+  return parsed;
+}
+
+export async function pushStoreToAppsScript(
+  appsScriptUrl: string,
+  store: PersistedStore,
+): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  title: string;
+  syncedAt: string;
+}> {
+  const result = await callAppsScript(appsScriptUrl, 'sync_all', {
+    residents: store.residents,
+    duesPayments: store.duesPayments,
+    transactions: store.transactions,
+    settings: store.settings,
+    auditLogs: store.auditLogs,
+  });
+
+  return {
+    spreadsheetId: result.spreadsheetId || store.spreadsheet?.spreadsheetId || '',
+    spreadsheetUrl: result.spreadsheetUrl || store.spreadsheet?.spreadsheetUrl || '',
+    title: result.title || store.spreadsheet?.title || 'Google Spreadsheet Dinaya Garden City',
+    syncedAt: result.syncedAt || new Date().toISOString(),
+  };
+}
+
+export async function pullStoreFromAppsScript(
+  appsScriptUrl: string,
+  fallbackStore: PersistedStore,
+): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  title: string;
+  syncedAt: string;
+  residents: Resident[];
+  duesPayments: DuesPayment[];
+  transactions: CashTransaction[];
+  auditLogs: AuditLogEntry[];
+  settings: CommunitySettings;
+  hadExistingData: boolean;
+}> {
+  const result = await callAppsScript(appsScriptUrl, 'pull_full');
+  const data = result.data ?? {};
+  const residents =
+    Array.isArray(data.residents) && data.residents.length > 0
+      ? data.residents
+      : fallbackStore.residents;
+  const duesPayments = Array.isArray(data.duesPayments) ? data.duesPayments : [];
+  const transactions = Array.isArray(data.transactions) ? data.transactions : [];
+  const auditLogs =
+    Array.isArray(data.auditLogs) && data.auditLogs.length > 0
+      ? data.auditLogs
+      : fallbackStore.auditLogs;
+  const settings = data.settings ?? fallbackStore.settings;
+  const hadExistingData = Boolean(
+    data.hadExistingData ||
+      (Array.isArray(data.residents) && data.residents.length > 0) ||
+      duesPayments.length > 0 ||
+      transactions.length > 0,
+  );
+
+  return {
+    spreadsheetId: result.spreadsheetId || fallbackStore.spreadsheet?.spreadsheetId || '',
+    spreadsheetUrl: result.spreadsheetUrl || fallbackStore.spreadsheet?.spreadsheetUrl || '',
+    title: result.title || fallbackStore.spreadsheet?.title || 'Google Spreadsheet Dinaya Garden City',
+    syncedAt: result.syncedAt || new Date().toISOString(),
+    residents,
+    duesPayments,
+    transactions,
+    auditLogs,
+    settings,
+    hadExistingData,
+  };
+}
+

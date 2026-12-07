@@ -104,6 +104,9 @@ export function appendAuditLog(
   return entry;
 }
 
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec';
+
 export function toClientState(
   store: PersistedStore,
   isPengurus: boolean,
@@ -134,6 +137,7 @@ export function toClientState(
           title: store.spreadsheet.title,
           lastSyncedAt: store.spreadsheet.lastSyncedAt,
           linkedByEmail: store.spreadsheet.linkedByEmail,
+          appsScriptUrl: store.spreadsheet.appsScriptUrl ?? DEFAULT_APPS_SCRIPT_URL,
         }
       : {
           connected: false,
@@ -142,6 +146,7 @@ export function toClientState(
           title: '',
           lastSyncedAt: '',
           linkedByEmail: '',
+          appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
         },
     isPengurus,
     pengurusEmail,

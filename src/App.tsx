@@ -1,7 +1,9 @@
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Bell,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -27,6 +29,10 @@ import { CashBreakdownModal, type BreakdownMode } from './components/CashBreakdo
 import { CategoryManagerModal } from './components/CategoryManagerModal.tsx';
 import { ConfirmDialog, type ConfirmDialogState } from './components/ConfirmDialog.tsx';
 import { DuesDefaultModal } from './components/DuesDefaultModal.tsx';
+import {
+  DuesNotificationModal,
+  type ArrearsNotificationItem,
+} from './components/DuesNotificationModal.tsx';
 import { BILLING_START_PERIOD, DuesPayModal } from './components/DuesPayModal.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { ResidentModal } from './components/ResidentModal.tsx';
@@ -135,7 +141,10 @@ export default function App() {
     type: 'masuk',
   });
   const [duesPayTarget, setDuesPayTarget] = useState<Resident | null>(null);
+  const [duesPayInitialMonths, setDuesPayInitialMonths] = useState<number>(1);
   const [duesDefaultModalOpen, setDuesDefaultModalOpen] = useState(false);
+  const [notificationModalOpen, setNotificationModalOpen] = useState(false);
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
   const [billingModalPayload, setBillingModalPayload] = useState<BillingPayload | null>(null);
   const [cashBreakdown, setCashBreakdown] = useState<{ open: boolean; mode: BreakdownMode }>({
     open: false,
@@ -450,6 +459,59 @@ export default function App() {
 
   const selectedYear = Number.parseInt(selectedPeriod.split('-')[0] ?? '2026', 10) || 2026;
 
+  const arrearsNotifications = useMemo<ArrearsNotificationItem[]>(() => {
+    const targetPeriod =
+      selectedPeriod < BILLING_START_PERIOD ? BILLING_START_PERIOD : selectedPeriod;
+    const timeline: string[] = [];
+    let cursor = BILLING_START_PERIOD;
+    let guard = 0;
+    while (cursor <= targetPeriod && guard < 24) {
+      timeline.push(cursor);
+      cursor = shiftPeriod(cursor, 1);
+      guard += 1;
+    }
+
+    const paidByResident = new Map<string, Set<string>>();
+    for (const d of appState.duesPayments) {
+      const set = paidByResident.get(d.residentId) ?? new Set<string>();
+      set.add(d.period);
+      paidByResident.set(d.residentId, set);
+    }
+
+    const result: ArrearsNotificationItem[] = [];
+    for (const r of activeResidents) {
+      const paidSet = paidByResident.get(r.id);
+      const unpaidMonths = timeline.filter((p) => !paidSet?.has(p));
+      if (unpaidMonths.length > 0) {
+        result.push({
+          resident: r,
+          unpaidMonths,
+          totalDue: unpaidMonths.length * appState.settings.monthlyDuesAmount,
+          isOverdueMoreThanOneMonth: unpaidMonths.length > 1,
+        });
+      }
+    }
+
+    return result.sort(
+      (a, b) =>
+        b.unpaidMonths.length - a.unpaidMonths.length ||
+        a.resident.id.localeCompare(b.resident.id),
+    );
+  }, [activeResidents, appState.duesPayments, appState.settings.monthlyDuesAmount, selectedPeriod]);
+
+  const arrearsMap = useMemo(() => {
+    const map = new Map<string, ArrearsNotificationItem>();
+    for (const item of arrearsNotifications) {
+      map.set(item.resident.id, item);
+    }
+    return map;
+  }, [arrearsNotifications]);
+
+  const overdueMoreThanOneCount = useMemo(
+    () => arrearsNotifications.filter((item) => item.isOverdueMoreThanOneMonth).length,
+    [arrearsNotifications],
+  );
+
   // Helper to get unpaid months starting strictly from BILLING_START_PERIOD (Desember 2026)
   const getUnpaidMonthsForResident = useCallback(
     (residentId: string): string[] => {
@@ -592,6 +654,65 @@ export default function App() {
         const res = await apiMutate<{ state: PublicAppState }>('/api/sheets/push', 'POST');
         setAppState(res.state);
         showToast('Semua data berhasil ditulis ke Google Sheets.');
+      },
+    });
+  };
+
+  const handleConnectAppsScript = (appsScriptUrl: string) => {
+    openConfirm({
+      title: 'Hubungkan Web App Google Apps Script?',
+      description:
+        'Aplikasi akan menyambung ke endpoint deployment Apps Script (/exec) untuk sinkronisasi Google Sheets & memperbarui tab Ringkasan_Kas.',
+      details: [`URL: ${appsScriptUrl}`],
+      confirmLabel: 'Hubungkan Apps Script',
+      onConfirm: async () => {
+        const res = await apiMutate<{ state: PublicAppState; hadExistingData: boolean }>(
+          '/api/apps-script/connect',
+          'POST',
+          { appsScriptUrl },
+        );
+        setAppState(res.state);
+        showToast(
+          res.hadExistingData
+            ? 'Apps Script terhubung dan data berhasil ditarik.'
+            : 'Apps Script terhubung dan data awal warga berhasil dikirim.',
+        );
+      },
+    });
+  };
+
+  const handlePullAppsScript = (appsScriptUrl: string) => {
+    openConfirm({
+      title: 'Tarik Data via Google Apps Script?',
+      description:
+        'Data warga, iuran, mutasi kas, dan pengaturan akan diperbarui mengikuti isi terbaru dari deployment Apps Script.',
+      confirmLabel: 'Tarik Data',
+      onConfirm: async () => {
+        const res = await apiMutate<{ state: PublicAppState }>(
+          '/api/apps-script/pull',
+          'POST',
+          { appsScriptUrl },
+        );
+        setAppState(res.state);
+        showToast('Data berhasil ditarik via Google Apps Script.');
+      },
+    });
+  };
+
+  const handlePushAppsScript = (appsScriptUrl: string) => {
+    openConfirm({
+      title: 'Kirim Data via Google Apps Script?',
+      description:
+        'Seluruh data aplikasi akan dikirim ke Spreadsheet via Apps Script dan tab Ringkasan_Kas otomatis diperbarui.',
+      confirmLabel: 'Kirim via Apps Script',
+      onConfirm: async () => {
+        const res = await apiMutate<{ state: PublicAppState }>(
+          '/api/apps-script/push',
+          'POST',
+          { appsScriptUrl },
+        );
+        setAppState(res.state);
+        showToast('Semua data berhasil dikirim via Google Apps Script.');
       },
     });
   };
@@ -1060,6 +1181,26 @@ export default function App() {
 
             <PWAInstallButton />
 
+            <button
+              type="button"
+              onClick={() => setNotificationModalOpen(true)}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                overdueMoreThanOneCount > 0
+                  ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                  : arrearsNotifications.length > 0
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Bell className="h-3.5 w-3.5" />
+              <span>Notifikasi</span>
+              {arrearsNotifications.length > 0 && (
+                <span className="font-mono-tabular font-bold">
+                  ({arrearsNotifications.length})
+                </span>
+              )}
+            </button>
+
             {appState.isPengurus && accessToken && (
               <>
                 {appState.spreadsheet.connected && (
@@ -1108,6 +1249,56 @@ export default function App() {
         {toastMessage && (
           <div className="flex items-center justify-between gap-4 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-medium text-teal-900">
             <span>{toastMessage}</span>
+          </div>
+        )}
+
+        {!notifBannerDismissed && arrearsNotifications.length > 0 && (
+          <div
+            className={`flex flex-col gap-3 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+              overdueMoreThanOneCount > 0
+                ? 'border-red-200 bg-red-50/80 text-red-900'
+                : 'border-amber-200 bg-amber-50/80 text-amber-900'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-2.5 text-xs">
+              {overdueMoreThanOneCount > 0 ? (
+                <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5 sm:mt-0" />
+              ) : (
+                <Bell className="h-4 w-4 shrink-0 text-amber-700 mt-0.5 sm:mt-0" />
+              )}
+              <div>
+                {overdueMoreThanOneCount > 0 ? (
+                  <span>
+                    <strong className="font-mono-tabular">{overdueMoreThanOneCount}</strong> warga
+                    nunggak lebih dari 1 bulan · Total{' '}
+                    <strong className="font-mono-tabular">{arrearsNotifications.length}</strong>{' '}
+                    unit belum lunas s.d. {formatPeriodLabel(selectedPeriod)}.
+                  </span>
+                ) : (
+                  <span>
+                    <strong className="font-mono-tabular">{arrearsNotifications.length}</strong>{' '}
+                    warga belum membayar iuran periode {formatPeriodLabel(selectedPeriod)}.
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setNotificationModalOpen(true)}
+                className="min-h-[36px] rounded-lg bg-white border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-900 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                {appState.isPengurus ? 'Lihat & Kirim Pengingat WA →' : 'Lihat Daftar Tunggakan →'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotifBannerDismissed(true)}
+                className="min-h-[36px] px-2 text-xs font-semibold opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         )}
 
@@ -1277,7 +1468,7 @@ export default function App() {
             </section>
 
             {/* Clean Cash Audit & Ledger Summary Grid */}
-            <div className="grid gap-5 lg:grid-cols-12">
+            <div className="grid gap-5 lg:grid-cols-12 items-start">
               <section className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                 <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-5">
                   <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
@@ -1293,7 +1484,7 @@ export default function App() {
                 </div>
 
                 {appState.transactions.length === 0 ? (
-                  <div className="p-8 text-center space-y-3">
+                  <div className="h-[340px] px-4 py-6 text-center flex flex-col items-center justify-center gap-3">
                     <p className="text-sm text-slate-500">
                       Belum ada catatan uang kas masuk maupun kas keluar.
                     </p>
@@ -1311,25 +1502,24 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100">
+                  <div className="h-[340px] overflow-y-auto divide-y divide-slate-100">
                     {[...appState.transactions]
                       .sort(
                         (a, b) =>
                           b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt),
                       )
-                      .slice(0, 8)
                       .map((tx) => (
                         <button
                           key={tx.id}
                           type="button"
                           onClick={() => setCashBreakdown({ open: true, mode: tx.type })}
-                          className="flex w-full items-start justify-between gap-3 px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
+                          className="flex min-h-[68px] w-full items-center justify-between gap-3 px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
                         >
                           <div className="min-w-0">
                             <div className="font-medium text-slate-900 truncate">
                               {tx.description}
                             </div>
-                            <div className="mt-0.5 text-xs text-slate-500">
+                            <div className="mt-0.5 text-xs text-slate-500 truncate">
                               <span className="font-mono-tabular">{formatDateId(tx.date)}</span> ·{' '}
                               {tx.category} · {tx.counterparty}
                             </div>
@@ -1370,11 +1560,11 @@ export default function App() {
                   </div>
 
                   {incomeBreakdown.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500">
+                    <div className="h-[240px] px-4 py-6 flex items-center justify-center text-center text-xs text-slate-500">
                       Belum ada pemasukan kas pada periode ini.
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100">
+                    <div className="h-[240px] overflow-y-auto divide-y divide-slate-100">
                       {incomeBreakdown.map(([cat, total]) => (
                         <button
                           key={cat}
@@ -1388,10 +1578,10 @@ export default function App() {
                               setCashBreakdown({ open: true, mode: 'masuk' });
                             }
                           }}
-                          className="flex w-full items-center justify-between px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
+                          className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
                         >
-                          <span className="text-slate-700 font-medium">{cat}</span>
-                          <span className="font-mono-tabular font-semibold text-teal-700">
+                          <span className="text-slate-700 font-medium truncate">{cat}</span>
+                          <span className="font-mono-tabular font-semibold text-teal-700 whitespace-nowrap shrink-0">
                             {formatRupiah(total)}
                           </span>
                         </button>
@@ -1422,11 +1612,11 @@ export default function App() {
                   </div>
 
                   {expenseBreakdown.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500">
+                    <div className="h-[240px] px-4 py-6 flex items-center justify-center text-center text-xs text-slate-500">
                       Belum ada pengeluaran kas pada periode ini.
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100">
+                    <div className="h-[240px] overflow-y-auto divide-y divide-slate-100">
                       {expenseBreakdown.map(([cat, total]) => (
                         <button
                           key={cat}
@@ -1440,10 +1630,10 @@ export default function App() {
                               setCashBreakdown({ open: true, mode: 'keluar' });
                             }
                           }}
-                          className="flex w-full items-center justify-between px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
+                          className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
                         >
-                          <span className="text-slate-700 font-medium">{cat}</span>
-                          <span className="font-mono-tabular font-semibold text-red-700">
+                          <span className="text-slate-700 font-medium truncate">{cat}</span>
+                          <span className="font-mono-tabular font-semibold text-red-700 whitespace-nowrap shrink-0">
                             {formatRupiah(total)}
                           </span>
                         </button>
@@ -1592,6 +1782,7 @@ export default function App() {
                   <div className="divide-y divide-slate-100 md:hidden">
                     {filteredDuesResidents.map((r) => {
                       const payment = paidMapForPeriod.get(r.id);
+                      const arrears = arrearsMap.get(r.id);
                       const contactPhone = r.noHpPengontrak || r.noHp || r.noHpPasangan;
                       return (
                         <div key={r.id} className="p-4 space-y-3">
@@ -1624,8 +1815,13 @@ export default function App() {
                                 <CheckCircle2 className="h-4 w-4" />
                                 <span>Lunas</span>
                               </span>
-                            ) : (
+                            ) : arrears?.isOverdueMoreThanOneMonth ? (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 shrink-0">
+                                <AlertTriangle className="h-4 w-4" />
+                                <span>Nunggak {arrears.unpaidMonths.length} Bln</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 shrink-0">
                                 <AlertCircle className="h-4 w-4" />
                                 <span>Belum Bayar</span>
                               </span>
@@ -1676,7 +1872,10 @@ export default function App() {
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => setDuesPayTarget(r)}
+                                  onClick={() => {
+                                    setDuesPayInitialMonths(arrears?.unpaidMonths.length ?? 1);
+                                    setDuesPayTarget(r);
+                                  }}
                                   className="flex-1 min-h-[44px] rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
                                 >
                                   Bayar Iuran
@@ -1718,6 +1917,7 @@ export default function App() {
                       <tbody className="divide-y divide-slate-100">
                         {filteredDuesResidents.map((r) => {
                           const payment = paidMapForPeriod.get(r.id);
+                          const arrears = arrearsMap.get(r.id);
                           const contactPhone = r.noHpPengontrak || r.noHp || r.noHpPasangan;
                           return (
                             <tr key={r.id} className="hover:bg-slate-50/80">
@@ -1753,8 +1953,13 @@ export default function App() {
                                     <CheckCircle2 className="h-4 w-4" />
                                     <span>Lunas</span>
                                   </span>
-                                ) : (
+                                ) : arrears?.isOverdueMoreThanOneMonth ? (
                                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                                    <AlertTriangle className="h-4 w-4" />
+                                    <span>Nunggak {arrears.unpaidMonths.length} Bln</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
                                     <AlertCircle className="h-4 w-4" />
                                     <span>Belum Bayar</span>
                                   </span>
@@ -1815,7 +2020,10 @@ export default function App() {
                                     ) : (
                                       <button
                                         type="button"
-                                        onClick={() => setDuesPayTarget(r)}
+                                        onClick={() => {
+                                          setDuesPayInitialMonths(arrears?.unpaidMonths.length ?? 1);
+                                          setDuesPayTarget(r);
+                                        }}
                                         className="rounded-md bg-teal-700 px-3 py-1 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
                                       >
                                         Bayar Iuran
@@ -2470,6 +2678,9 @@ export default function App() {
         onConnectSpreadsheet={handleConnectSpreadsheet}
         onSyncFromSheet={handleSyncFromSheet}
         onPushToSheet={handlePushToSheet}
+        onConnectAppsScript={handleConnectAppsScript}
+        onPullAppsScript={handlePullAppsScript}
+        onPushAppsScript={handlePushAppsScript}
         onSaveSettings={handleSaveSettings}
       />
 
@@ -2496,6 +2707,7 @@ export default function App() {
         open={Boolean(duesPayTarget)}
         resident={duesPayTarget}
         defaultAmount={appState.settings.monthlyDuesAmount}
+        initialMonthsCount={duesPayInitialMonths}
         duesPayments={appState.duesPayments}
         onClose={() => setDuesPayTarget(null)}
         onConfirmPay={handlePayDuesSubmit}
@@ -2506,6 +2718,20 @@ export default function App() {
         currentDefaultAmount={appState.settings.monthlyDuesAmount}
         onClose={() => setDuesDefaultModalOpen(false)}
         onSaveDefaultAmount={handleSaveDefaultDuesAmount}
+      />
+
+      <DuesNotificationModal
+        open={notificationModalOpen}
+        selectedPeriod={selectedPeriod}
+        items={arrearsNotifications}
+        settings={appState.settings}
+        isPengurus={appState.isPengurus}
+        onClose={() => setNotificationModalOpen(false)}
+        onPayResident={(resident, monthsCount) => {
+          setDuesPayInitialMonths(monthsCount);
+          setDuesPayTarget(resident);
+        }}
+        onOpenBilling={(payload) => setBillingModalPayload(payload)}
       />
 
       <BillingModal
@@ -2548,7 +2774,10 @@ export default function App() {
         duesPayments={appState.duesPayments}
         isPengurus={appState.isPengurus}
         onClose={() => setSelectedBlockModal(null)}
-        onPayDues={(resident) => setDuesPayTarget(resident)}
+        onPayDues={(resident) => {
+          setDuesPayInitialMonths(arrearsMap.get(resident.id)?.unpaidMonths.length ?? 1);
+          setDuesPayTarget(resident);
+        }}
         onOpenInvoice={openInvoiceForResident}
         onOpenReceipt={openReceiptForPayment}
         onOpenFullBlockInIuran={(blok) => {

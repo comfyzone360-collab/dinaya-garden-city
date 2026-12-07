@@ -64,6 +64,7 @@ export interface SpreadsheetConfig {
   linkedByEmail: string;
   allowedEmails: string[];
   lastSyncedAt: string;
+  appsScriptUrl?: string;
 }
 
 export type AuditEntity =
@@ -100,6 +101,7 @@ export interface PublicAppState {
     title: string;
     lastSyncedAt: string;
     linkedByEmail: string;
+    appsScriptUrl?: string;
   };
   isPengurus: boolean;
   pengurusEmail: string | null;

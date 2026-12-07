@@ -2,6 +2,9 @@ import {
   createDinayaSpreadsheet,
   ensureSpreadsheetTabs,
   extractSpreadsheetId,
+  isValidAppsScriptUrl,
+  pullStoreFromAppsScript,
+  pushStoreToAppsScript,
   readStoreFromSheet,
   writeAllStoreTabsToSheet,
   writeAuditTabToSheet,
@@ -11,6 +14,7 @@ import {
 } from '../server/sheetsService.ts';
 import { parseResidentsCsv } from '../shared/csvParser.ts';
 import {
+  DEFAULT_APPS_SCRIPT_URL,
   appendAuditLog,
   createDefaultStoreFromResidents,
   normalizeLoadedStore,
@@ -518,6 +522,203 @@ export default {
               err instanceof Error ? err.message : 'Gagal mengirim data ke Google Sheets.',
           },
           status === 401 ? 401 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/apps-script/connect' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const rawUrl = cleanStr(parsed.data.appsScriptUrl, 500) || DEFAULT_APPS_SCRIPT_URL;
+      if (!isValidAppsScriptUrl(rawUrl)) {
+        return jsonResponse(
+          {
+            error:
+              'URL Google Apps Script tidak valid (harus https://script.google.com/macros/s/.../exec).',
+          },
+          400,
+        );
+      }
+
+      try {
+        const pulled = await pullStoreFromAppsScript(rawUrl, store);
+        if (!pulled.hadExistingData) {
+          await pushStoreToAppsScript(rawUrl, store);
+        } else {
+          store.residents = pulled.residents;
+          store.duesPayments = pulled.duesPayments;
+          store.transactions = pulled.transactions;
+          store.auditLogs = pulled.auditLogs;
+          store.settings = pulled.settings;
+        }
+
+        const now = new Date().toISOString();
+        const nextAllowed = Array.from(
+          new Set([
+            auth.user.email.toLowerCase(),
+            ...(store.spreadsheet?.allowedEmails ?? []),
+          ]),
+        );
+
+        store.spreadsheet = {
+          spreadsheetId: pulled.spreadsheetId || store.spreadsheet?.spreadsheetId || '',
+          spreadsheetUrl: pulled.spreadsheetUrl || store.spreadsheet?.spreadsheetUrl || '',
+          title: pulled.title || store.spreadsheet?.title || 'Google Spreadsheet Dinaya Garden City',
+          linkedByEmail: auth.user.email,
+          allowedEmails: nextAllowed,
+          lastSyncedAt: now,
+          appsScriptUrl: rawUrl,
+        };
+
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'sinkron',
+          targetId: pulled.spreadsheetId || 'apps-script',
+          summary: 'Menghubungkan Web App Google Apps Script',
+          details: pulled.hadExistingData
+            ? `Memuat ${store.residents.length} warga, ${store.transactions.length} transaksi`
+            : `Mengirim data awal ${store.residents.length} warga via Apps Script`,
+        });
+        await pushStoreToAppsScript(rawUrl, store);
+        await saveKvStore(env, store);
+
+        return jsonResponse({
+          state: toClientState(store, true, auth.user.email),
+          hadExistingData: pulled.hadExistingData,
+        });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal menghubungkan Google Apps Script.',
+          },
+          status === 403 ? 403 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/apps-script/pull' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const rawUrl =
+        cleanStr(parsed.data.appsScriptUrl, 500) ||
+        store.spreadsheet?.appsScriptUrl ||
+        DEFAULT_APPS_SCRIPT_URL;
+      if (!isValidAppsScriptUrl(rawUrl)) {
+        return jsonResponse({ error: 'URL Google Apps Script tidak valid.' }, 400);
+      }
+
+      try {
+        const pulled = await pullStoreFromAppsScript(rawUrl, store);
+        store.residents = pulled.residents;
+        store.duesPayments = pulled.duesPayments;
+        store.transactions = pulled.transactions;
+        store.auditLogs = pulled.auditLogs;
+        store.settings = pulled.settings;
+
+        const now = new Date().toISOString();
+        const nextAllowed = Array.from(
+          new Set([
+            auth.user.email.toLowerCase(),
+            ...(store.spreadsheet?.allowedEmails ?? []),
+          ]),
+        );
+
+        store.spreadsheet = {
+          spreadsheetId: pulled.spreadsheetId || store.spreadsheet?.spreadsheetId || '',
+          spreadsheetUrl: pulled.spreadsheetUrl || store.spreadsheet?.spreadsheetUrl || '',
+          title: pulled.title || store.spreadsheet?.title || 'Google Spreadsheet Dinaya Garden City',
+          linkedByEmail: store.spreadsheet?.linkedByEmail || auth.user.email,
+          allowedEmails: nextAllowed,
+          lastSyncedAt: now,
+          appsScriptUrl: rawUrl,
+        };
+
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'sinkron',
+          targetId: store.spreadsheet.spreadsheetId || 'apps-script',
+          summary: 'Menarik data terbaru via Google Apps Script',
+          details: `${store.residents.length} warga · ${store.transactions.length} transaksi · ${store.duesPayments.length} iuran`,
+        });
+        await pushStoreToAppsScript(rawUrl, store);
+        await saveKvStore(env, store);
+
+        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal menarik data via Apps Script.',
+          },
+          status === 403 ? 403 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/apps-script/push' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const rawUrl =
+        cleanStr(parsed.data.appsScriptUrl, 500) ||
+        store.spreadsheet?.appsScriptUrl ||
+        DEFAULT_APPS_SCRIPT_URL;
+      if (!isValidAppsScriptUrl(rawUrl)) {
+        return jsonResponse({ error: 'URL Google Apps Script tidak valid.' }, 400);
+      }
+
+      try {
+        const nextAllowed = Array.from(
+          new Set([
+            auth.user.email.toLowerCase(),
+            ...(store.spreadsheet?.allowedEmails ?? []),
+          ]),
+        );
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'sinkron',
+          targetId: store.spreadsheet?.spreadsheetId || 'apps-script',
+          summary: 'Mengirim seluruh data aplikasi via Google Apps Script',
+          details: `${store.residents.length} warga · ${store.transactions.length} transaksi`,
+        });
+        const pushed = await pushStoreToAppsScript(rawUrl, store);
+        store.spreadsheet = {
+          spreadsheetId: pushed.spreadsheetId || store.spreadsheet?.spreadsheetId || '',
+          spreadsheetUrl: pushed.spreadsheetUrl || store.spreadsheet?.spreadsheetUrl || '',
+          title: pushed.title || store.spreadsheet?.title || 'Google Spreadsheet Dinaya Garden City',
+          linkedByEmail: store.spreadsheet?.linkedByEmail || auth.user.email,
+          allowedEmails: nextAllowed,
+          lastSyncedAt: pushed.syncedAt,
+          appsScriptUrl: rawUrl,
+        };
+
+        await saveKvStore(env, store);
+        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal mengirim data via Apps Script.',
+          },
+          status === 403 ? 403 : 502,
         );
       }
     }

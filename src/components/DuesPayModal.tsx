@@ -10,6 +10,7 @@ interface DuesPayModalProps {
   open: boolean;
   resident: Resident | null;
   defaultAmount: number;
+  initialMonthsCount?: number;
   duesPayments: DuesPayment[];
   onClose: () => void;
   onConfirmPay: (payload: {
@@ -27,6 +28,7 @@ export function DuesPayModal({
   open,
   resident,
   defaultAmount,
+  initialMonthsCount,
   duesPayments,
   onClose,
   onConfirmPay,
@@ -49,14 +51,15 @@ export function DuesPayModal({
 
   useEffect(() => {
     if (open && resident) {
-      setMonthsCount(1);
+      const initial = Math.max(1, Math.min(24, initialMonthsCount ?? 1));
+      setMonthsCount(initial);
       setAmountPerMonth(String(defaultAmount));
       setSaveAsDefault(false);
       setPaidAt(getTodayIso());
       setMethod('Transfer');
       setNote('');
     }
-  }, [open, defaultAmount, resident]);
+  }, [open, defaultAmount, initialMonthsCount, resident]);
 
   const clampedMonths = Math.max(1, Math.min(24, monthsCount || 1));
 
