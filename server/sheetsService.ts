@@ -1,0 +1,624 @@
+import type {
+  AuditAction,
+  AuditEntity,
+  AuditLogEntry,
+  CashTransaction,
+  CommunitySettings,
+  DuesPayment,
+  PaymentMethod,
+  Resident,
+} from '../src/types.ts';
+import type { PersistedStore } from './store.ts';
+
+const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+export const TAB_NAMES = {
+  RESIDENTS: 'Data_Warga',
+  DUES: 'Iuran_Bulanan',
+  KAS_MASUK: 'Kas_Masuk',
+  KAS_KELUAR: 'Kas_Keluar',
+  SETTINGS: 'Pengaturan',
+  HISTORI: 'Histori_Perubahan',
+} as const;
+
+const HEADERS = {
+  RESIDENTS: [
+    'ID',
+    'No',
+    'Blok',
+    'No_Rumah',
+    'Nama_Konsumen',
+    'No_HP',
+    'Nama_Pasangan',
+    'No_HP_Pasangan',
+    'Bidang_Pekerjaan',
+    'Status_Rumah',
+    'Nama_Pengontrak',
+    'Masa_Kontrak',
+    'No_HP_Pengontrak',
+    'Aktif',
+  ],
+  DUES: [
+    'ID',
+    'ID_Warga',
+    'Periode',
+    'Nominal',
+    'Tanggal_Bayar',
+    'Metode',
+    'Catatan',
+    'Dicatat_Oleh',
+    'ID_Transaksi',
+    'Dibuat_Pada',
+  ],
+  KAS_MASUK: [
+    'ID',
+    'Tanggal',
+    'Kategori',
+    'Keterangan',
+    'Sumber_Warga',
+    'Nominal',
+    'Metode',
+    'ID_Warga',
+    'Periode',
+    'Dicatat_Oleh',
+    'Dibuat_Pada',
+  ],
+  KAS_KELUAR: [
+    'ID',
+    'Tanggal',
+    'Kategori',
+    'Keterangan',
+    'Penerima_Vendor',
+    'Nominal',
+    'Metode',
+    'Dicatat_Oleh',
+    'Dibuat_Pada',
+  ],
+  SETTINGS: ['Kunci', 'Nilai'],
+  HISTORI: ['ID', 'Waktu', 'Admin', 'Entitas', 'Aksi', 'ID_Target', 'Ringkasan', 'Detail'],
+} as const;
+
+export function extractSpreadsheetId(input: string): string | null {
+  const trimmed = input.trim();
+  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (urlMatch?.[1]) return urlMatch[1];
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+async function sheetsFetch<T>(
+  url: string,
+  accessToken: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    let msg = `Google Sheets API error (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string } };
+      if (parsed?.error?.message) {
+        msg = parsed.error.message;
+      }
+    } catch {
+      // ignore json parse error
+    }
+    const err = new Error(msg) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+
+  return (await res.json()) as T;
+}
+
+function encodeRange(sheetName: string, range = 'A1'): string {
+  const escaped = sheetName.replace(/'/g, "''");
+  return encodeURIComponent(`'${escaped}'!${range}`);
+}
+
+export async function createDinayaSpreadsheet(
+  accessToken: string,
+  title: string,
+  store: PersistedStore,
+): Promise<{ spreadsheetId: string; spreadsheetUrl: string; title: string }> {
+  const created = await sheetsFetch<{
+    spreadsheetId: string;
+    spreadsheetUrl: string;
+    properties?: { title?: string };
+  }>(SHEETS_API_BASE, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({
+      properties: {
+        title,
+        locale: 'id_ID',
+      },
+      sheets: [
+        { properties: { title: TAB_NAMES.RESIDENTS, gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: TAB_NAMES.DUES, gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: TAB_NAMES.KAS_MASUK, gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: TAB_NAMES.KAS_KELUAR, gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: TAB_NAMES.SETTINGS, gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: TAB_NAMES.HISTORI, gridProperties: { frozenRowCount: 1 } } },
+      ],
+    }),
+  });
+
+  await writeAllStoreTabsToSheet(accessToken, created.spreadsheetId, store);
+
+  return {
+    spreadsheetId: created.spreadsheetId,
+    spreadsheetUrl:
+      created.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${created.spreadsheetId}/edit`,
+    title: created.properties?.title || title,
+  };
+}
+
+interface SpreadsheetMeta {
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  properties?: { title?: string };
+  sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+}
+
+export async function ensureSpreadsheetTabs(
+  accessToken: string,
+  spreadsheetId: string,
+): Promise<SpreadsheetMeta> {
+  const meta = await sheetsFetch<SpreadsheetMeta>(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
+    accessToken,
+  );
+
+  const existingTitles = new Set(
+    (meta.sheets ?? []).map((s) => s.properties?.title).filter(Boolean) as string[],
+  );
+
+  const requiredTabs = Object.values(TAB_NAMES);
+  const missingTabs = requiredTabs.filter((t) => !existingTitles.has(t));
+
+  if (missingTabs.length > 0) {
+    await sheetsFetch(`${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: missingTabs.map((tabTitle) => ({
+          addSheet: {
+            properties: {
+              title: tabTitle,
+              gridProperties: { frozenRowCount: 1 },
+            },
+          },
+        })),
+      }),
+    });
+  }
+
+  return meta;
+}
+
+function serializeResidents(residents: Resident[]): (string | number | boolean)[][] {
+  return [
+    [...HEADERS.RESIDENTS],
+    ...residents.map((r) => [
+      r.id,
+      r.no,
+      r.blok,
+      r.noRumah,
+      r.namaKonsumen,
+      r.noHp,
+      r.namaPasangan,
+      r.noHpPasangan,
+      r.bidangPekerjaan,
+      r.statusRumah,
+      r.namaPengontrak,
+      r.masaKontrak,
+      r.noHpPengontrak,
+      r.isActive ? 'YA' : 'TIDAK',
+    ]),
+  ];
+}
+
+function serializeDues(dues: DuesPayment[]): (string | number)[][] {
+  return [
+    [...HEADERS.DUES],
+    ...dues.map((d) => [
+      d.id,
+      d.residentId,
+      d.period,
+      d.amount,
+      d.paidAt,
+      d.method,
+      d.note,
+      d.recordedBy,
+      d.transactionId,
+      d.createdAt,
+    ]),
+  ];
+}
+
+function serializeKasMasuk(txs: CashTransaction[]): (string | number)[][] {
+  return [
+    [...HEADERS.KAS_MASUK],
+    ...txs
+      .filter((t) => t.type === 'masuk')
+      .map((t) => [
+        t.id,
+        t.date,
+        t.category,
+        t.description,
+        t.counterparty,
+        t.amount,
+        t.method,
+        t.residentId ?? '',
+        t.period ?? '',
+        t.recordedBy,
+        t.createdAt,
+      ]),
+  ];
+}
+
+function serializeKasKeluar(txs: CashTransaction[]): (string | number)[][] {
+  return [
+    [...HEADERS.KAS_KELUAR],
+    ...txs
+      .filter((t) => t.type === 'keluar')
+      .map((t) => [
+        t.id,
+        t.date,
+        t.category,
+        t.description,
+        t.counterparty,
+        t.amount,
+        t.method,
+        t.recordedBy,
+        t.createdAt,
+      ]),
+  ];
+}
+
+function serializeSettings(settings: CommunitySettings): (string | number)[][] {
+  return [
+    [...HEADERS.SETTINGS],
+    ['communityName', settings.communityName],
+    ['monthlyDuesAmount', settings.monthlyDuesAmount],
+    ['treasurerName', settings.treasurerName],
+    ['bankInfo', settings.bankInfo],
+    ['kasMasukCategories', settings.kasMasukCategories.join(' | ')],
+    ['kasKeluarCategories', settings.kasKeluarCategories.join(' | ')],
+    ['updatedAt', settings.updatedAt],
+  ];
+}
+
+function serializeAuditLogs(logs: AuditLogEntry[]): (string | number)[][] {
+  return [
+    [...HEADERS.HISTORI],
+    ...logs.map((l) => [
+      l.id,
+      l.timestamp,
+      l.actorEmail,
+      l.entity,
+      l.action,
+      l.targetId,
+      l.summary,
+      l.details,
+    ]),
+  ];
+}
+
+async function clearAndWriteTab(
+  accessToken: string,
+  spreadsheetId: string,
+  tabName: string,
+  values: (string | number | boolean)[][],
+): Promise<void> {
+  const clearRange = encodeRange(tabName, 'A:Z');
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${clearRange}:clear`,
+    accessToken,
+    { method: 'POST', body: '{}' },
+  );
+
+  const writeRange = encodeRange(tabName, 'A1');
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${writeRange}?valueInputOption=USER_ENTERED`,
+    accessToken,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ values }),
+    },
+  );
+}
+
+export async function writeAllStoreTabsToSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  store: PersistedStore,
+): Promise<void> {
+  await Promise.all([
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.RESIDENTS, serializeResidents(store.residents)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.DUES, serializeDues(store.duesPayments)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_MASUK, serializeKasMasuk(store.transactions)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_KELUAR, serializeKasKeluar(store.transactions)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.SETTINGS, serializeSettings(store.settings)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(store.auditLogs)),
+  ]);
+}
+
+export async function writeLedgerTabsToSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  store: PersistedStore,
+): Promise<void> {
+  await Promise.all([
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.DUES, serializeDues(store.duesPayments)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_MASUK, serializeKasMasuk(store.transactions)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_KELUAR, serializeKasKeluar(store.transactions)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(store.auditLogs)),
+  ]);
+}
+
+export async function writeResidentsTabToSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  residents: Resident[],
+  auditLogs?: AuditLogEntry[],
+): Promise<void> {
+  const tasks: Promise<void>[] = [
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.RESIDENTS, serializeResidents(residents)),
+  ];
+  if (auditLogs) {
+    tasks.push(
+      clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs)),
+    );
+  }
+  await Promise.all(tasks);
+}
+
+export async function writeSettingsTabToSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  settings: CommunitySettings,
+  auditLogs?: AuditLogEntry[],
+): Promise<void> {
+  const tasks: Promise<void>[] = [
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.SETTINGS, serializeSettings(settings)),
+  ];
+  if (auditLogs) {
+    tasks.push(
+      clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs)),
+    );
+  }
+  await Promise.all(tasks);
+}
+
+export async function writeAuditTabToSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  auditLogs: AuditLogEntry[],
+): Promise<void> {
+  await clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs));
+}
+
+function parseMethod(raw: unknown): PaymentMethod {
+  return String(raw ?? '').trim().toLowerCase() === 'tunai' ? 'Tunai' : 'Transfer';
+}
+
+function parseNumber(raw: unknown): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  const cleaned = String(raw ?? '').replace(/[^0-9.-]/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export async function readStoreFromSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  fallbackStore: PersistedStore,
+): Promise<{
+  residents: Resident[];
+  duesPayments: DuesPayment[];
+  transactions: CashTransaction[];
+  auditLogs: AuditLogEntry[];
+  settings: CommunitySettings;
+  hadExistingData: boolean;
+}> {
+  const ranges = [
+    encodeRange(TAB_NAMES.RESIDENTS, 'A1:N1000'),
+    encodeRange(TAB_NAMES.DUES, 'A1:J5000'),
+    encodeRange(TAB_NAMES.KAS_MASUK, 'A1:K5000'),
+    encodeRange(TAB_NAMES.KAS_KELUAR, 'A1:I5000'),
+    encodeRange(TAB_NAMES.SETTINGS, 'A1:B50'),
+    encodeRange(TAB_NAMES.HISTORI, 'A1:H2000'),
+  ]
+    .map((r) => `ranges=${r}`)
+    .join('&');
+
+  const res = await sheetsFetch<{
+    valueRanges?: Array<{ values?: unknown[][] }>;
+  }>(`${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchGet?${ranges}`, accessToken);
+
+  const vr = res.valueRanges ?? [];
+  const residentRows = vr[0]?.values ?? [];
+  const duesRows = vr[1]?.values ?? [];
+  const masukRows = vr[2]?.values ?? [];
+  const keluarRows = vr[3]?.values ?? [];
+  const settingRows = vr[4]?.values ?? [];
+  const historiRows = vr[5]?.values ?? [];
+
+  const residents: Resident[] = [];
+  for (let i = 1; i < residentRows.length; i++) {
+    const row = residentRows[i] ?? [];
+    const id = String(row[0] ?? '').trim();
+    const namaKonsumen = String(row[4] ?? '').trim();
+    if (!id || !namaKonsumen) continue;
+    residents.push({
+      id,
+      no: parseNumber(row[1]) || i,
+      blok: String(row[2] ?? '').trim().toUpperCase(),
+      noRumah: String(row[3] ?? '').trim(),
+      namaKonsumen,
+      noHp: String(row[5] ?? '').trim(),
+      namaPasangan: String(row[6] ?? '').trim(),
+      noHpPasangan: String(row[7] ?? '').trim(),
+      bidangPekerjaan: String(row[8] ?? '').trim(),
+      statusRumah: String(row[9] ?? 'Dihuni Pemilik').trim() || 'Dihuni Pemilik',
+      namaPengontrak: String(row[10] ?? '').trim(),
+      masaKontrak: String(row[11] ?? '').trim(),
+      noHpPengontrak: String(row[12] ?? '').trim(),
+      isActive: String(row[13] ?? 'YA').trim().toUpperCase() !== 'TIDAK',
+    });
+  }
+
+  const duesPayments: DuesPayment[] = [];
+  for (let i = 1; i < duesRows.length; i++) {
+    const row = duesRows[i] ?? [];
+    const id = String(row[0] ?? '').trim();
+    const residentId = String(row[1] ?? '').trim();
+    const period = String(row[2] ?? '').trim();
+    if (!id || !residentId || !period) continue;
+    duesPayments.push({
+      id,
+      residentId,
+      period,
+      amount: parseNumber(row[3]),
+      paidAt: String(row[4] ?? '').trim(),
+      method: parseMethod(row[5]),
+      note: String(row[6] ?? '').trim(),
+      recordedBy: String(row[7] ?? '').trim(),
+      transactionId: String(row[8] ?? '').trim(),
+      createdAt: String(row[9] ?? '').trim() || new Date().toISOString(),
+    });
+  }
+
+  const transactions: CashTransaction[] = [];
+  for (let i = 1; i < masukRows.length; i++) {
+    const row = masukRows[i] ?? [];
+    const id = String(row[0] ?? '').trim();
+    const date = String(row[1] ?? '').trim();
+    if (!id || !date) continue;
+    transactions.push({
+      id,
+      type: 'masuk',
+      date,
+      category: String(row[2] ?? 'Lain-lain Masuk').trim(),
+      description: String(row[3] ?? '').trim(),
+      counterparty: String(row[4] ?? '').trim(),
+      amount: parseNumber(row[5]),
+      method: parseMethod(row[6]),
+      residentId: String(row[7] ?? '').trim() || undefined,
+      period: String(row[8] ?? '').trim() || undefined,
+      recordedBy: String(row[9] ?? '').trim(),
+      createdAt: String(row[10] ?? '').trim() || new Date().toISOString(),
+    });
+  }
+
+  for (let i = 1; i < keluarRows.length; i++) {
+    const row = keluarRows[i] ?? [];
+    const id = String(row[0] ?? '').trim();
+    const date = String(row[1] ?? '').trim();
+    if (!id || !date) continue;
+    transactions.push({
+      id,
+      type: 'keluar',
+      date,
+      category: String(row[2] ?? 'Lain-lain Keluar').trim(),
+      description: String(row[3] ?? '').trim(),
+      counterparty: String(row[4] ?? '').trim(),
+      amount: parseNumber(row[5]),
+      method: parseMethod(row[6]),
+      recordedBy: String(row[7] ?? '').trim(),
+      createdAt: String(row[8] ?? '').trim() || new Date().toISOString(),
+    });
+  }
+
+  const settingsMap = new Map<string, string>();
+  for (let i = 1; i < settingRows.length; i++) {
+    const row = settingRows[i] ?? [];
+    const k = String(row[0] ?? '').trim();
+    const v = String(row[1] ?? '').trim();
+    if (k) settingsMap.set(k, v);
+  }
+
+  const parseCatList = (raw: string | undefined, fallback: string[]): string[] => {
+    if (!raw) return fallback;
+    const list = raw
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return list.length > 0 ? Array.from(new Set(list)).slice(0, 30) : fallback;
+  };
+
+  const settings: CommunitySettings = {
+    communityName: settingsMap.get('communityName') || fallbackStore.settings.communityName,
+    monthlyDuesAmount:
+      parseNumber(settingsMap.get('monthlyDuesAmount')) || fallbackStore.settings.monthlyDuesAmount,
+    treasurerName: settingsMap.get('treasurerName') || fallbackStore.settings.treasurerName,
+    bankInfo: settingsMap.get('bankInfo') ?? fallbackStore.settings.bankInfo,
+    kasMasukCategories: parseCatList(
+      settingsMap.get('kasMasukCategories'),
+      fallbackStore.settings.kasMasukCategories,
+    ),
+    kasKeluarCategories: parseCatList(
+      settingsMap.get('kasKeluarCategories'),
+      fallbackStore.settings.kasKeluarCategories,
+    ),
+    updatedAt: settingsMap.get('updatedAt') || fallbackStore.settings.updatedAt,
+  };
+
+  const validEntities = new Set<AuditEntity>([
+    'iuran',
+    'kas_masuk',
+    'kas_keluar',
+    'warga',
+    'pengaturan',
+    'spreadsheet',
+  ]);
+  const validActions = new Set<AuditAction>([
+    'tambah',
+    'ubah',
+    'hapus',
+    'bayar',
+    'batal',
+    'sinkron',
+  ]);
+
+  const auditLogs: AuditLogEntry[] = [];
+  for (let i = 1; i < historiRows.length; i++) {
+    const row = historiRows[i] ?? [];
+    const id = String(row[0] ?? '').trim();
+    const timestamp = String(row[1] ?? '').trim();
+    const summary = String(row[6] ?? '').trim();
+    if (!id || !timestamp || !summary) continue;
+    const rawEntity = String(row[3] ?? '').trim() as AuditEntity;
+    const rawAction = String(row[4] ?? '').trim() as AuditAction;
+    auditLogs.push({
+      id,
+      timestamp,
+      actorEmail: String(row[2] ?? '').trim(),
+      entity: validEntities.has(rawEntity) ? rawEntity : 'pengaturan',
+      action: validActions.has(rawAction) ? rawAction : 'ubah',
+      targetId: String(row[5] ?? '').trim(),
+      summary,
+      details: String(row[7] ?? '').trim(),
+    });
+  }
+
+  const hadExistingData = residents.length > 0 || duesPayments.length > 0 || transactions.length > 0;
+
+  return {
+    residents: residents.length > 0 ? residents : fallbackStore.residents,
+    duesPayments,
+    transactions,
+    auditLogs: auditLogs.length > 0 ? auditLogs : fallbackStore.auditLogs,
+    settings,
+    hadExistingData,
+  };
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Dinaya Garden City — Transparansi Kas & Iuran Warga",
+  "description": "Aplikasi transparansi keuangan perumahan Dinaya Garden City untuk mencatat data warga, uang kas masuk, uang kas keluar, dan memantau pembayaran iuran bulanan secara real-time.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
