@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dinaya-garden-city",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/assets/aistudio/*"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "DINAYA_KV",
+      "id": "4c25303cc2ab4c7aab2897ee02bd6749"
+    }
+  ]
+}

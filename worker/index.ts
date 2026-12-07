@@ -1,0 +1,1127 @@
+import {
+  createDinayaSpreadsheet,
+  ensureSpreadsheetTabs,
+  extractSpreadsheetId,
+  readStoreFromSheet,
+  writeAllStoreTabsToSheet,
+  writeAuditTabToSheet,
+  writeLedgerTabsToSheet,
+  writeResidentsTabToSheet,
+  writeSettingsTabToSheet,
+} from '../server/sheetsService.ts';
+import { parseResidentsCsv } from '../shared/csvParser.ts';
+import {
+  appendAuditLog,
+  createDefaultStoreFromResidents,
+  normalizeLoadedStore,
+  toClientState,
+  type PersistedStore,
+} from '../shared/storeUtils.ts';
+import type { CashTransaction, DuesPayment, PaymentMethod, Resident } from '../src/types.ts';
+
+interface KVNamespace {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+}
+
+interface AssetFetcher {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface Env {
+  DINAYA_KV?: KVNamespace;
+  ASSETS: AssetFetcher;
+}
+
+interface VerifiedGoogleUser {
+  email: string;
+  emailVerified: boolean;
+  name: string;
+  cachedUntil: number;
+}
+
+const KV_STORE_KEY = 'dinaya_store_v1';
+const MAX_JSON_BYTES = 262_144;
+const SEED_CSV_PATH = '/assets/aistudio/Data_Warga_Dinaya_Garden_City_de72e015.csv';
+
+const tokenCache = new Map<string, VerifiedGoogleUser>();
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function cleanStr(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function isValidDate(str: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(str);
+}
+
+function isValidPeriod(str: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(str);
+}
+
+function parsePositiveAmount(val: unknown): number | null {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num) || num <= 0 || num > 1_000_000_000) {
+    return null;
+  }
+  return Math.round(num);
+}
+
+async function parseJsonBody(
+  request: Request,
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; response: Response }> {
+  const contentLen = request.headers.get('content-length');
+  if (contentLen && Number.parseInt(contentLen, 10) > MAX_JSON_BYTES) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Ukuran payload terlalu besar.' }, 413),
+    };
+  }
+
+  try {
+    const raw = await request.text();
+    if (!raw) {
+      return { ok: true, data: {} };
+    }
+    if (raw.length > MAX_JSON_BYTES) {
+      return {
+        ok: false,
+        response: jsonResponse({ error: 'Ukuran payload terlalu besar.' }, 413),
+      };
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        response: jsonResponse({ error: 'Format JSON tidak valid.' }, 400),
+      };
+    }
+    return { ok: true, data: parsed as Record<string, unknown> };
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Payload JSON tidak dapat dibaca.' }, 400),
+    };
+  }
+}
+
+async function loadSeedResidents(env: Env): Promise<Resident[]> {
+  try {
+    const res = await env.ASSETS.fetch(new Request(`https://assets.local${SEED_CSV_PATH}`));
+    if (!res.ok) return [];
+    const csvText = await res.text();
+    return parseResidentsCsv(csvText);
+  } catch {
+    return [];
+  }
+}
+
+async function getKvStore(env: Env): Promise<PersistedStore> {
+  if (!env.DINAYA_KV) {
+    throw new Error('Cloudflare KV binding DINAYA_KV belum dikonfigurasi.');
+  }
+  const raw = await env.DINAYA_KV.get(KV_STORE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<PersistedStore>;
+      if (Array.isArray(parsed.residents) && parsed.residents.length > 0) {
+        return normalizeLoadedStore(parsed, parsed.residents);
+      }
+      const fallbackResidents = await loadSeedResidents(env);
+      const normalized = normalizeLoadedStore(parsed, fallbackResidents);
+      await saveKvStore(env, normalized);
+      return normalized;
+    } catch {
+      // Fall through to seed reset if stored JSON is corrupted
+    }
+  }
+
+  const seedResidents = await loadSeedResidents(env);
+  const store = createDefaultStoreFromResidents(seedResidents);
+  await saveKvStore(env, store);
+  return store;
+}
+
+async function saveKvStore(env: Env, store: PersistedStore): Promise<void> {
+  if (!env.DINAYA_KV) {
+    throw new Error('Cloudflare KV binding DINAYA_KV belum dikonfigurasi.');
+  }
+  await env.DINAYA_KV.put(KV_STORE_KEY, JSON.stringify(store));
+}
+
+async function verifyGoogleBearerToken(
+  request: Request,
+): Promise<{ token: string; user: VerifiedGoogleUser } | null> {
+  const authHeader = request.headers.get('authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null;
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token || token.length > 4096) {
+    return null;
+  }
+
+  const cached = tokenCache.get(token);
+  if (cached && cached.cachedUntil > Date.now()) {
+    return { token, user: cached };
+  }
+
+  try {
+    const res = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      tokenCache.delete(token);
+      return null;
+    }
+    const info = (await res.json()) as {
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+    };
+    if (!info.email || info.email_verified !== true) {
+      return null;
+    }
+    const verified: VerifiedGoogleUser = {
+      email: info.email.toLowerCase(),
+      emailVerified: true,
+      name: info.name || info.email,
+      cachedUntil: Date.now() + 60_000,
+    };
+    if (tokenCache.size >= 200) {
+      const oldestKey = tokenCache.keys().next().value;
+      if (oldestKey) tokenCache.delete(oldestKey);
+    }
+    tokenCache.set(token, verified);
+    return { token, user: verified };
+  } catch {
+    return null;
+  }
+}
+
+function isUserAllowedPengurus(store: PersistedStore, email: string): boolean {
+  if (!store.spreadsheet) {
+    return true;
+  }
+  const allowed = store.spreadsheet.allowedEmails.map((e) => e.toLowerCase());
+  return allowed.includes(email.toLowerCase());
+}
+
+async function requirePengurus(
+  request: Request,
+  store: PersistedStore,
+): Promise<
+  | { ok: true; token: string; user: VerifiedGoogleUser }
+  | { ok: false; response: Response }
+> {
+  const auth = await verifyGoogleBearerToken(request);
+  if (!auth) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error:
+            'Sesi Google tidak valid atau telah berakhir. Silakan masuk ulang dengan akun Google.',
+          code: 'AUTH_REQUIRED',
+        },
+        401,
+      ),
+    };
+  }
+  if (!isUserAllowedPengurus(store, auth.user.email)) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error: `Akun ${auth.user.email} tidak terdaftar sebagai pengurus Dinaya Garden City.`,
+          code: 'FORBIDDEN_PENGURUS',
+        },
+        403,
+      ),
+    };
+  }
+  return { ok: true, token: auth.token, user: auth.user };
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const { pathname } = url;
+    const method = request.method.toUpperCase();
+
+    // Never serve raw seed CSV (which contains resident phone numbers) to unauthenticated public callers
+    if (pathname.startsWith('/assets/aistudio/')) {
+      return new Response('Not found', { status: 404 });
+    }
+
+    if (!pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    if (pathname === '/api/stream' && method === 'GET') {
+      const payload =
+        `retry: 25000\n` +
+        `data: ${JSON.stringify({ type: 'state_changed', timestamp: new Date().toISOString() })}\n\n`;
+      return new Response(payload, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store',
+        },
+      });
+    }
+
+    if (!env.DINAYA_KV) {
+      return jsonResponse(
+        {
+          error:
+            'Binding Cloudflare KV (DINAYA_KV) belum dikonfigurasi pada pengaturan Worker.',
+        },
+        503,
+      );
+    }
+
+    let store: PersistedStore;
+    try {
+      store = await getKvStore(env);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Gagal membaca penyimpanan KV.' },
+        500,
+      );
+    }
+
+    if (pathname === '/api/state' && method === 'GET') {
+      const auth = await verifyGoogleBearerToken(request);
+      const isPengurus = Boolean(auth && isUserAllowedPengurus(store, auth.user.email));
+      const pengurusEmail = auth?.user.email ?? null;
+      return jsonResponse(toClientState(store, isPengurus, pengurusEmail));
+    }
+
+    if (pathname === '/api/pengurus/meta' && method === 'GET') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+      return jsonResponse({
+        allowedEmails: store.spreadsheet?.allowedEmails ?? [auth.user.email],
+      });
+    }
+
+    if (pathname === '/api/sheets/create' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const title = cleanStr(parsed.data.title, 120) || 'Database Kas Dinaya Garden City';
+      try {
+        const created = await createDinayaSpreadsheet(auth.token, title, store);
+        const now = new Date().toISOString();
+        const nextAllowed = Array.from(
+          new Set([
+            auth.user.email.toLowerCase(),
+            ...(store.spreadsheet?.allowedEmails ?? []),
+          ]),
+        );
+        store.spreadsheet = {
+          spreadsheetId: created.spreadsheetId,
+          spreadsheetUrl: created.spreadsheetUrl,
+          title: created.title,
+          linkedByEmail: auth.user.email,
+          allowedEmails: nextAllowed,
+          lastSyncedAt: now,
+        };
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'tambah',
+          targetId: created.spreadsheetId,
+          summary: `Membuat Google Spreadsheet "${created.title}"`,
+          details: `${store.residents.length} warga · ID: ${created.spreadsheetId}`,
+        });
+        await writeAuditTabToSheet(auth.token, created.spreadsheetId, store.auditLogs);
+        await saveKvStore(env, store);
+        return jsonResponse({
+          state: toClientState(store, true, auth.user.email),
+          spreadsheet: store.spreadsheet,
+        });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Gagal membuat Google Spreadsheet. Pastikan izin Google Sheets aktif.',
+          },
+          status === 401 ? 401 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/sheets/connect' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const rawInput = cleanStr(parsed.data.spreadsheetUrlOrId, 300);
+      const spreadsheetId = extractSpreadsheetId(rawInput);
+      if (!spreadsheetId) {
+        return jsonResponse({ error: 'URL atau ID Google Spreadsheet tidak valid.' }, 400);
+      }
+
+      try {
+        const meta = await ensureSpreadsheetTabs(auth.token, spreadsheetId);
+        const sheetData = await readStoreFromSheet(auth.token, spreadsheetId, store);
+
+        if (!sheetData.hadExistingData) {
+          await writeAllStoreTabsToSheet(auth.token, spreadsheetId, store);
+        } else {
+          store.residents = sheetData.residents;
+          store.duesPayments = sheetData.duesPayments;
+          store.transactions = sheetData.transactions;
+          store.auditLogs = sheetData.auditLogs;
+          store.settings = sheetData.settings;
+        }
+
+        const now = new Date().toISOString();
+        const nextAllowed = Array.from(
+          new Set([
+            auth.user.email.toLowerCase(),
+            ...(store.spreadsheet?.allowedEmails ?? []),
+          ]),
+        );
+
+        store.spreadsheet = {
+          spreadsheetId,
+          spreadsheetUrl:
+            meta.spreadsheetUrl ||
+            `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+          title: meta.properties?.title || 'Google Spreadsheet Dinaya Garden City',
+          linkedByEmail: auth.user.email,
+          allowedEmails: nextAllowed,
+          lastSyncedAt: now,
+        };
+
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'sinkron',
+          targetId: spreadsheetId,
+          summary: `Menghubungkan Google Spreadsheet "${store.spreadsheet.title}"`,
+          details: sheetData.hadExistingData
+            ? `Memuat ${store.residents.length} warga, ${store.transactions.length} transaksi`
+            : `Mengisi data awal ${store.residents.length} warga ke Spreadsheet`,
+        });
+        await writeAuditTabToSheet(auth.token, spreadsheetId, store.auditLogs);
+        await saveKvStore(env, store);
+        return jsonResponse({
+          state: toClientState(store, true, auth.user.email),
+          hadExistingData: sheetData.hadExistingData,
+        });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal menghubungkan Google Spreadsheet.',
+          },
+          status === 401 ? 401 : status === 403 ? 403 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/sheets/sync' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      if (!store.spreadsheet) {
+        return jsonResponse({ error: 'Belum ada Google Spreadsheet yang terhubung.' }, 400);
+      }
+
+      try {
+        await ensureSpreadsheetTabs(auth.token, store.spreadsheet.spreadsheetId);
+        const sheetData = await readStoreFromSheet(
+          auth.token,
+          store.spreadsheet.spreadsheetId,
+          store,
+        );
+        store.residents = sheetData.residents;
+        store.duesPayments = sheetData.duesPayments;
+        store.transactions = sheetData.transactions;
+        store.auditLogs = sheetData.auditLogs;
+        store.settings = sheetData.settings;
+        store.spreadsheet.lastSyncedAt = new Date().toISOString();
+
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'sinkron',
+          targetId: store.spreadsheet.spreadsheetId,
+          summary: 'Menarik data terbaru dari Google Sheets',
+          details: `${store.residents.length} warga · ${store.transactions.length} transaksi · ${store.duesPayments.length} iuran`,
+        });
+        await writeAuditTabToSheet(auth.token, store.spreadsheet.spreadsheetId, store.auditLogs);
+        await saveKvStore(env, store);
+        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal sinkronisasi dari Google Sheets.',
+          },
+          status === 401 ? 401 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/sheets/push' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      if (!store.spreadsheet) {
+        return jsonResponse({ error: 'Belum ada Google Spreadsheet yang terhubung.' }, 400);
+      }
+
+      try {
+        await ensureSpreadsheetTabs(auth.token, store.spreadsheet.spreadsheetId);
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'spreadsheet',
+          action: 'sinkron',
+          targetId: store.spreadsheet.spreadsheetId,
+          summary: 'Mengirim ulang seluruh data aplikasi ke Google Sheets',
+          details: `${store.residents.length} warga · ${store.transactions.length} transaksi`,
+        });
+        await writeAllStoreTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
+        store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        await saveKvStore(env, store);
+        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+      } catch (err) {
+        const status = (err as { status?: number }).status || 500;
+        return jsonResponse(
+          {
+            error:
+              err instanceof Error ? err.message : 'Gagal mengirim data ke Google Sheets.',
+          },
+          status === 401 ? 401 : 502,
+        );
+      }
+    }
+
+    if (pathname === '/api/dues/toggle' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const residentId = cleanStr(body.residentId, 32);
+      const action = body.action === 'unpay' ? 'unpay' : 'pay';
+      const payMethod: PaymentMethod = body.method === 'Tunai' ? 'Tunai' : 'Transfer';
+      const note = cleanStr(body.note, 200);
+      const paidAt = cleanStr(body.paidAt, 10) || new Date().toISOString().slice(0, 10);
+
+      const rawPeriods: string[] = Array.isArray(body.periods)
+        ? body.periods.map((p) => cleanStr(p, 10)).filter(Boolean)
+        : body.period
+          ? [cleanStr(body.period, 10)]
+          : [];
+
+      const uniquePeriods = Array.from(new Set(rawPeriods)).slice(0, 24);
+
+      if (
+        !residentId ||
+        uniquePeriods.length === 0 ||
+        !uniquePeriods.every(isValidPeriod) ||
+        !isValidDate(paidAt)
+      ) {
+        return jsonResponse({ error: 'Data warga atau periode iuran tidak valid.' }, 400);
+      }
+
+      const resident = store.residents.find((r) => r.id === residentId);
+      if (!resident) {
+        return jsonResponse({ error: 'Data warga tidak ditemukan.' }, 404);
+      }
+
+      const prevDues = [...store.duesPayments];
+      const prevTxs = [...store.transactions];
+      const prevLogs = [...store.auditLogs];
+      const createdPayments: DuesPayment[] = [];
+
+      if (action === 'unpay') {
+        const targetPeriod = uniquePeriods[0];
+        const existing = store.duesPayments.find(
+          (d) => d.residentId === residentId && d.period === targetPeriod,
+        );
+        if (!existing) {
+          return jsonResponse({ error: 'Catatan pembayaran periode ini tidak ditemukan.' }, 404);
+        }
+        store.duesPayments = store.duesPayments.filter((d) => d.id !== existing.id);
+        store.transactions = store.transactions.filter((t) => t.id !== existing.transactionId);
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'iuran',
+          action: 'batal',
+          targetId: resident.id,
+          summary: `Membatalkan pembayaran iuran ${resident.id} (${resident.namaPengontrak || resident.namaKonsumen})`,
+          details: `Periode: ${targetPeriod} · Nominal: Rp ${existing.amount.toLocaleString('id-ID')}`,
+        });
+      } else {
+        const periodsToPay = uniquePeriods.filter(
+          (p) => !store.duesPayments.some((d) => d.residentId === residentId && d.period === p),
+        );
+        if (periodsToPay.length === 0) {
+          return jsonResponse(
+            { error: 'Seluruh bulan yang dipilih sudah tercatat lunas.' },
+            409,
+          );
+        }
+
+        const customAmountPerMonth =
+          body.amount !== undefined
+            ? parsePositiveAmount(body.amount)
+            : store.settings.monthlyDuesAmount;
+
+        if (!customAmountPerMonth) {
+          return jsonResponse({ error: 'Nominal iuran harus lebih dari 0.' }, 400);
+        }
+
+        const now = new Date().toISOString();
+        const residentLabel = `Blok ${resident.blok} No.${resident.noRumah} (${resident.namaPengontrak || resident.namaKonsumen})`;
+
+        for (const p of periodsToPay.sort()) {
+          const txId = `TX-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+          const duesId = `DUES-${resident.id}-${p}`;
+
+          const newTx: CashTransaction = {
+            id: txId,
+            type: 'masuk',
+            date: paidAt,
+            category: 'Iuran Bulanan',
+            description: `Iuran kas bulan ${p}${note ? ` - ${note}` : ''}`,
+            counterparty: residentLabel,
+            amount: customAmountPerMonth,
+            method: payMethod,
+            residentId: resident.id,
+            period: p,
+            recordedBy: auth.user.email,
+            createdAt: now,
+          };
+
+          const newDues: DuesPayment = {
+            id: duesId,
+            residentId: resident.id,
+            period: p,
+            amount: customAmountPerMonth,
+            paidAt,
+            method: payMethod,
+            note,
+            recordedBy: auth.user.email,
+            transactionId: txId,
+            createdAt: now,
+          };
+
+          store.duesPayments.push(newDues);
+          store.transactions.push(newTx);
+          createdPayments.push(newDues);
+        }
+
+        const totalPaid = customAmountPerMonth * createdPayments.length;
+        appendAuditLog(store, {
+          actorEmail: auth.user.email,
+          entity: 'iuran',
+          action: 'bayar',
+          targetId: resident.id,
+          summary: `Catat bayar iuran ${resident.id} (${resident.namaPengontrak || resident.namaKonsumen})`,
+          details: `Bulan: ${periodsToPay.sort().join(', ')} · Total: Rp ${totalPaid.toLocaleString('id-ID')} (${payMethod})`,
+        });
+      }
+
+      if (store.spreadsheet) {
+        try {
+          await writeLedgerTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
+          store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        } catch (err) {
+          store.duesPayments = prevDues;
+          store.transactions = prevTxs;
+          store.auditLogs = prevLogs;
+          const status = (err as { status?: number }).status || 500;
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Gagal menulis ke Google Sheets: ${err.message}`
+                  : 'Gagal menyimpan ke Google Sheets.',
+            },
+            status === 401 ? 401 : 502,
+          );
+        }
+      }
+
+      await saveKvStore(env, store);
+      return jsonResponse({
+        state: toClientState(store, true, auth.user.email),
+        createdPayments,
+      });
+    }
+
+    if (pathname === '/api/transactions' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const type = body.type === 'keluar' ? 'keluar' : body.type === 'masuk' ? 'masuk' : null;
+      const date = cleanStr(body.date, 10);
+      const category = cleanStr(body.category, 80);
+      const description = cleanStr(body.description, 240);
+      const counterparty = cleanStr(body.counterparty, 120);
+      const amount = parsePositiveAmount(body.amount);
+      const txMethod: PaymentMethod = body.method === 'Tunai' ? 'Tunai' : 'Transfer';
+      const saveCategory = Boolean(body.saveCategory);
+
+      if (!type || !isValidDate(date) || !category || !description || !amount) {
+        return jsonResponse(
+          { error: 'Pastikan jenis, tanggal, kategori, keterangan, dan nominal diisi dengan benar.' },
+          400,
+        );
+      }
+
+      const prevTxs = [...store.transactions];
+      const prevSettings = { ...store.settings };
+      const prevLogs = [...store.auditLogs];
+      let settingsChanged = false;
+
+      if (saveCategory) {
+        const list =
+          type === 'masuk'
+            ? [...store.settings.kasMasukCategories]
+            : [...store.settings.kasKeluarCategories];
+        if (!list.some((c) => c.toLowerCase() === category.toLowerCase()) && list.length < 30) {
+          list.push(category);
+          if (type === 'masuk') {
+            store.settings.kasMasukCategories = list;
+          } else {
+            store.settings.kasKeluarCategories = list;
+          }
+          store.settings.updatedAt = new Date().toISOString();
+          settingsChanged = true;
+        }
+      }
+
+      const newTx: CashTransaction = {
+        id: `TX-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+        type,
+        date,
+        category,
+        description,
+        counterparty: counterparty || (type === 'masuk' ? 'Warga / Umum' : 'Vendor / Pelaksana'),
+        amount,
+        method: txMethod,
+        recordedBy: auth.user.email,
+        createdAt: new Date().toISOString(),
+      };
+
+      store.transactions.push(newTx);
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: type === 'masuk' ? 'kas_masuk' : 'kas_keluar',
+        action: 'tambah',
+        targetId: newTx.id,
+        summary: `Catat ${type === 'masuk' ? 'Kas Masuk' : 'Kas Keluar'}: ${category}`,
+        details: `${description} · Rp ${amount.toLocaleString('id-ID')} (${txMethod}) · ${newTx.counterparty}`,
+      });
+
+      if (store.spreadsheet) {
+        try {
+          await writeLedgerTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
+          if (settingsChanged) {
+            await writeSettingsTabToSheet(
+              auth.token,
+              store.spreadsheet.spreadsheetId,
+              store.settings,
+            );
+          }
+          store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        } catch (err) {
+          store.transactions = prevTxs;
+          store.settings = prevSettings;
+          store.auditLogs = prevLogs;
+          const status = (err as { status?: number }).status || 500;
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Gagal menulis ke Google Sheets: ${err.message}`
+                  : 'Gagal menyimpan transaksi ke Google Sheets.',
+            },
+            status === 401 ? 401 : 502,
+          );
+        }
+      }
+
+      await saveKvStore(env, store);
+      return jsonResponse({
+        state: toClientState(store, true, auth.user.email),
+        transaction: newTx,
+      });
+    }
+
+    if (pathname.startsWith('/api/transactions/') && method === 'DELETE') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const rawId = pathname.slice('/api/transactions/'.length);
+      const txId = cleanStr(decodeURIComponent(rawId), 64);
+      const existing = store.transactions.find((t) => t.id === txId);
+      if (!existing) {
+        return jsonResponse({ error: 'Transaksi tidak ditemukan.' }, 404);
+      }
+
+      const prevDues = [...store.duesPayments];
+      const prevTxs = [...store.transactions];
+      const prevLogs = [...store.auditLogs];
+
+      store.transactions = store.transactions.filter((t) => t.id !== txId);
+      store.duesPayments = store.duesPayments.filter((d) => d.transactionId !== txId);
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: existing.type === 'masuk' ? 'kas_masuk' : 'kas_keluar',
+        action: 'hapus',
+        targetId: existing.id,
+        summary: `Hapus ${existing.type === 'masuk' ? 'Kas Masuk' : 'Kas Keluar'}: ${existing.category}`,
+        details: `${existing.description} · Rp ${existing.amount.toLocaleString('id-ID')} (${existing.date})`,
+      });
+
+      if (store.spreadsheet) {
+        try {
+          await writeLedgerTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
+          store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        } catch (err) {
+          store.duesPayments = prevDues;
+          store.transactions = prevTxs;
+          store.auditLogs = prevLogs;
+          const status = (err as { status?: number }).status || 500;
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Gagal menghapus di Google Sheets: ${err.message}`
+                  : 'Gagal menghapus transaksi di Google Sheets.',
+            },
+            status === 401 ? 401 : 502,
+          );
+        }
+      }
+
+      await saveKvStore(env, store);
+      return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+    }
+
+    if (pathname === '/api/residents' && method === 'POST') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const blok = cleanStr(body.blok, 10).toUpperCase();
+      const noRumah = cleanStr(body.noRumah, 10);
+      const namaKonsumen = cleanStr(body.namaKonsumen, 120);
+
+      if (!blok || !noRumah || !namaKonsumen) {
+        return jsonResponse({ error: 'Blok, nomor rumah, dan nama warga wajib diisi.' }, 400);
+      }
+
+      const prevResidents = [...store.residents];
+      const prevLogs = [...store.auditLogs];
+
+      const paddedNum = /^\d+$/.test(noRumah) ? noRumah.padStart(2, '0') : noRumah;
+      const id = `${blok}-${paddedNum}`;
+      if (store.residents.some((r) => r.id === id)) {
+        return jsonResponse({ error: `Rumah ${id} sudah ada dalam daftar warga.` }, 409);
+      }
+
+      const nextNo = store.residents.reduce((max, r) => Math.max(max, r.no), 0) + 1;
+      const newResident: Resident = {
+        id,
+        no: nextNo,
+        blok,
+        noRumah,
+        namaKonsumen,
+        noHp: cleanStr(body.noHp, 40),
+        namaPasangan: cleanStr(body.namaPasangan, 120),
+        noHpPasangan: cleanStr(body.noHpPasangan, 40),
+        bidangPekerjaan: cleanStr(body.bidangPekerjaan, 80),
+        statusRumah: cleanStr(body.statusRumah, 40) || 'Dihuni Pemilik',
+        namaPengontrak: cleanStr(body.namaPengontrak, 120),
+        masaKontrak: cleanStr(body.masaKontrak, 40),
+        noHpPengontrak: cleanStr(body.noHpPengontrak, 40),
+        isActive: body.isActive !== false,
+      };
+
+      store.residents.push(newResident);
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'warga',
+        action: 'tambah',
+        targetId: newResident.id,
+        summary: `Tambah data warga unit ${newResident.id} (${newResident.namaKonsumen})`,
+        details: `Status: ${newResident.statusRumah}${newResident.namaPengontrak ? ` · Pengontrak: ${newResident.namaPengontrak}` : ''}`,
+      });
+
+      if (store.spreadsheet) {
+        try {
+          await writeResidentsTabToSheet(
+            auth.token,
+            store.spreadsheet.spreadsheetId,
+            store.residents,
+            store.auditLogs,
+          );
+          store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        } catch (err) {
+          store.residents = prevResidents;
+          store.auditLogs = prevLogs;
+          const status = (err as { status?: number }).status || 500;
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Gagal menyimpan warga ke Google Sheets: ${err.message}`
+                  : 'Gagal menyimpan data warga ke Google Sheets.',
+            },
+            status === 401 ? 401 : 502,
+          );
+        }
+      }
+
+      await saveKvStore(env, store);
+      return jsonResponse({
+        state: toClientState(store, true, auth.user.email),
+        resident: newResident,
+      });
+    }
+
+    if (pathname.startsWith('/api/residents/') && method === 'PATCH') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const rawId = pathname.slice('/api/residents/'.length);
+      const residentId = cleanStr(decodeURIComponent(rawId), 32);
+      const idx = store.residents.findIndex((r) => r.id === residentId);
+      if (idx === -1) {
+        return jsonResponse({ error: 'Warga tidak ditemukan.' }, 404);
+      }
+
+      const prevResidents = [...store.residents];
+      const prevLogs = [...store.auditLogs];
+      const current = store.residents[idx];
+      const updated: Resident = {
+        ...current,
+        namaKonsumen: cleanStr(body.namaKonsumen, 120) || current.namaKonsumen,
+        noHp: body.noHp !== undefined ? cleanStr(body.noHp, 40) : current.noHp,
+        namaPasangan:
+          body.namaPasangan !== undefined
+            ? cleanStr(body.namaPasangan, 120)
+            : current.namaPasangan,
+        noHpPasangan:
+          body.noHpPasangan !== undefined
+            ? cleanStr(body.noHpPasangan, 40)
+            : current.noHpPasangan,
+        statusRumah:
+          body.statusRumah !== undefined
+            ? cleanStr(body.statusRumah, 40) || 'Dihuni Pemilik'
+            : current.statusRumah,
+        namaPengontrak:
+          body.namaPengontrak !== undefined
+            ? cleanStr(body.namaPengontrak, 120)
+            : current.namaPengontrak,
+        masaKontrak:
+          body.masaKontrak !== undefined ? cleanStr(body.masaKontrak, 40) : current.masaKontrak,
+        noHpPengontrak:
+          body.noHpPengontrak !== undefined
+            ? cleanStr(body.noHpPengontrak, 40)
+            : current.noHpPengontrak,
+        isActive: body.isActive !== undefined ? Boolean(body.isActive) : current.isActive,
+      };
+
+      const changes: string[] = [];
+      if (updated.namaKonsumen !== current.namaKonsumen) {
+        changes.push(`Nama: ${current.namaKonsumen} → ${updated.namaKonsumen}`);
+      }
+      if (updated.statusRumah !== current.statusRumah) {
+        changes.push(`Status: ${current.statusRumah} → ${updated.statusRumah}`);
+      }
+      if (updated.namaPengontrak !== current.namaPengontrak) {
+        changes.push(`Pengontrak: ${updated.namaPengontrak || '-'}`);
+      }
+      if (updated.noHp !== current.noHp || updated.noHpPengontrak !== current.noHpPengontrak) {
+        changes.push('No. HP diperbarui');
+      }
+      if (updated.isActive !== current.isActive) {
+        changes.push(`Aktif iuran: ${updated.isActive ? 'Ya' : 'Tidak'}`);
+      }
+
+      store.residents[idx] = updated;
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'warga',
+        action: 'ubah',
+        targetId: updated.id,
+        summary: `Perbarui data warga unit ${updated.id} (${updated.namaKonsumen})`,
+        details: changes.join(' · ') || 'Pembaruan profil unit',
+      });
+
+      if (store.spreadsheet) {
+        try {
+          await writeResidentsTabToSheet(
+            auth.token,
+            store.spreadsheet.spreadsheetId,
+            store.residents,
+            store.auditLogs,
+          );
+          store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        } catch (err) {
+          store.residents = prevResidents;
+          store.auditLogs = prevLogs;
+          const status = (err as { status?: number }).status || 500;
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Gagal memperbarui warga di Google Sheets: ${err.message}`
+                  : 'Gagal memperbarui data warga di Google Sheets.',
+            },
+            status === 401 ? 401 : 502,
+          );
+        }
+      }
+
+      await saveKvStore(env, store);
+      return jsonResponse({
+        state: toClientState(store, true, auth.user.email),
+        resident: updated,
+      });
+    }
+
+    if (pathname === '/api/settings' && method === 'PATCH') {
+      const auth = await requirePengurus(request, store);
+      if (!auth.ok) return auth.response;
+
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const prevSettings = { ...store.settings };
+      const prevSpreadsheet = store.spreadsheet ? { ...store.spreadsheet } : null;
+      const prevLogs = [...store.auditLogs];
+
+      const monthlyDuesAmount =
+        body.monthlyDuesAmount !== undefined
+          ? parsePositiveAmount(body.monthlyDuesAmount)
+          : store.settings.monthlyDuesAmount;
+
+      if (!monthlyDuesAmount) {
+        return jsonResponse({ error: 'Nominal iuran bulanan harus lebih dari 0.' }, 400);
+      }
+
+      const cleanCats = (raw: unknown, fallback: string[]): string[] => {
+        if (!Array.isArray(raw)) return fallback;
+        const cleaned = raw.map((c) => cleanStr(c, 80)).filter(Boolean);
+        return cleaned.length > 0 ? Array.from(new Set(cleaned)).slice(0, 30) : fallback;
+      };
+
+      store.settings = {
+        communityName: cleanStr(body.communityName, 80) || store.settings.communityName,
+        monthlyDuesAmount,
+        treasurerName:
+          body.treasurerName !== undefined
+            ? cleanStr(body.treasurerName, 80)
+            : store.settings.treasurerName,
+        bankInfo:
+          body.bankInfo !== undefined ? cleanStr(body.bankInfo, 160) : store.settings.bankInfo,
+        kasMasukCategories: cleanCats(body.kasMasukCategories, store.settings.kasMasukCategories),
+        kasKeluarCategories: cleanCats(
+          body.kasKeluarCategories,
+          store.settings.kasKeluarCategories,
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (store.spreadsheet && Array.isArray(body.allowedEmails)) {
+        const cleanedEmails = body.allowedEmails
+          .map((e) => cleanStr(e, 120).toLowerCase())
+          .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+        if (!cleanedEmails.includes(auth.user.email.toLowerCase())) {
+          cleanedEmails.unshift(auth.user.email.toLowerCase());
+        }
+        store.spreadsheet.allowedEmails = Array.from(new Set(cleanedEmails)).slice(0, 20);
+      }
+
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'pengaturan',
+        action: 'ubah',
+        targetId: 'PENGATURAN',
+        summary: 'Perbarui pengaturan / kategori / daftar admin',
+        details: `Iuran: Rp ${store.settings.monthlyDuesAmount.toLocaleString('id-ID')} · Bendahara: ${store.settings.treasurerName || '-'}`,
+      });
+
+      if (store.spreadsheet) {
+        try {
+          await writeSettingsTabToSheet(
+            auth.token,
+            store.spreadsheet.spreadsheetId,
+            store.settings,
+            store.auditLogs,
+          );
+          store.spreadsheet.lastSyncedAt = new Date().toISOString();
+        } catch (err) {
+          store.settings = prevSettings;
+          store.spreadsheet = prevSpreadsheet;
+          store.auditLogs = prevLogs;
+          const status = (err as { status?: number }).status || 500;
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Gagal menyimpan pengaturan ke Google Sheets: ${err.message}`
+                  : 'Gagal menyimpan pengaturan ke Google Sheets.',
+            },
+            status === 401 ? 401 : 502,
+          );
+        }
+      }
+
+      await saveKvStore(env, store);
+      return jsonResponse({
+        state: toClientState(store, true, auth.user.email),
+        allowedEmails: store.spreadsheet?.allowedEmails ?? [],
+      });
+    }
+
+    return jsonResponse({ error: 'Endpoint API tidak ditemukan.' }, 404);
+  },
+};

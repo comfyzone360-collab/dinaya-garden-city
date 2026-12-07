@@ -971,6 +971,11 @@ app.get('/api/pengurus/meta', async (req, res) => {
 });
 
 async function startServer() {
+  // Block direct public download of the raw seed CSV containing resident phone numbers
+  app.use('/assets/aistudio', (_req, res) => {
+    res.status(404).end();
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

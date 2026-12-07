@@ -8,7 +8,7 @@ import type {
   PaymentMethod,
   Resident,
 } from '../src/types.ts';
-import type { PersistedStore } from './store.ts';
+import type { PersistedStore } from '../shared/storeUtils.ts';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
