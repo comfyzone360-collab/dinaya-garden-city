@@ -16,8 +16,17 @@
  * 4. Muat ulang Google Spreadsheet untuk memunculkan menu "Dinaya Garden City" di toolbar atas.
  */
 
+var DINAYA_SPREADSHEET_ID = '1f2bId9QJxifrt0miJdxwsKUbxe3SFaG5ZM7xK9VePkQ';
+
 var DINAYA_WEB_APP_URL =
   'https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec';
+
+function getDinayaSpreadsheet_() {
+  return (
+    SpreadsheetApp.getActiveSpreadsheet() ||
+    SpreadsheetApp.openById(DINAYA_SPREADSHEET_ID)
+  );
+}
 
 var DINAYA_TABS = {
   RESIDENTS: 'Data_Warga',
@@ -123,7 +132,7 @@ function doGet(e) {
   try {
     var params = (e && e.parameter) || {};
     var action = String(params.action || 'state').trim().toLowerCase();
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = getDinayaSpreadsheet_();
 
     if (action === 'ping') {
       return jsonOutput_({
@@ -173,7 +182,7 @@ function doPost(e) {
     var req = JSON.parse(bodyText);
     var action = String(req.action || '').trim().toLowerCase();
     var payload = req.payload || {};
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = getDinayaSpreadsheet_();
 
     ensureCoreTabsExist_(ss, false);
 
@@ -310,7 +319,7 @@ function onOpen() {
  * mengisi Pengaturan default jika kosong, dan memasang validasi dropdown.
  */
 function setupDinayaSpreadsheet() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = getDinayaSpreadsheet_();
   ensureCoreTabsExist_(ss, true);
 
   var sheet1 = ss.getSheetByName('Sheet1');
@@ -397,7 +406,7 @@ function ensureCoreTabsExist_(ss, applyFormatting) {
  * Memasang dropdown pilihan (Metode Bayar, Aktif, Kategori Kas) agar input manual di Sheets rapi.
  */
 function setupDataValidation() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = getDinayaSpreadsheet_();
   var settingsMap = readSettingsMap_(ss);
 
   var methodRule = SpreadsheetApp.newDataValidation()
@@ -513,7 +522,7 @@ function onEdit(e) {
  * - Daftar warga yang belum bayar / menunggak > 1 bulan (sejak Desember 2026)
  */
 function refreshSummaryTab() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = getDinayaSpreadsheet_();
   var summarySheet = ss.getSheetByName(DINAYA_TABS.SUMMARY);
   if (!summarySheet) {
     summarySheet = ss.insertSheet(DINAYA_TABS.SUMMARY);
@@ -531,29 +540,50 @@ function refreshSummaryTab() {
   var masukList = readKasMasuk_(ss);
   var keluarList = readKasKeluar_(ss);
 
+  var prevPeriod = shiftPeriodStr_(activePeriod, -1);
+  var openingBalance = 0;
+  var currMasuk = 0;
   var totalMasuk = 0;
   var masukByCat = {};
   for (var i = 0; i < masukList.length; i++) {
+    var mPeriod = masukList[i].date.slice(0, 7);
     totalMasuk += masukList[i].amount;
-    if (masukList[i].date.slice(0, 7) === activePeriod) {
+    if (mPeriod < activePeriod) {
+      openingBalance += masukList[i].amount;
+    }
+    if (mPeriod === activePeriod) {
+      currMasuk += masukList[i].amount;
       masukByCat[masukList[i].category] = (masukByCat[masukList[i].category] || 0) + masukList[i].amount;
     }
   }
 
+  var currKeluar = 0;
   var totalKeluar = 0;
   var keluarByCat = {};
   for (var j = 0; j < keluarList.length; j++) {
+    var kPeriod = keluarList[j].date.slice(0, 7);
     totalKeluar += keluarList[j].amount;
-    if (keluarList[j].date.slice(0, 7) === activePeriod) {
+    if (kPeriod < activePeriod) {
+      openingBalance -= keluarList[j].amount;
+    }
+    if (kPeriod === activePeriod) {
+      currKeluar += keluarList[j].amount;
       keluarByCat[keluarList[j].category] = (keluarByCat[keluarList[j].category] || 0) + keluarList[j].amount;
     }
   }
 
+  var closingActivePeriod = openingBalance + currMasuk - currKeluar;
   var saldo = totalMasuk - totalKeluar;
-  var allTx = masukList.concat(keluarList).sort(function (a, b) {
-    if (a.date !== b.date) return b.date.localeCompare(a.date);
-    return b.createdAt.localeCompare(a.createdAt);
-  });
+  var allTx = masukList
+    .concat(keluarList)
+    .filter(function (tx) {
+      var p = tx.date.slice(0, 7);
+      return p === prevPeriod || p === activePeriod;
+    })
+    .sort(function (a, b) {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
 
   var paidMap = {};
   for (var d = 0; d < dues.length; d++) {
@@ -615,25 +645,27 @@ function refreshSummaryTab() {
   summarySheet.setRowHeight(1, 34);
 
   summarySheet.getRange('A2:G2').merge().setValue(
-    'Diperbarui: ' + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd/MM/yyyy HH:mm') + ' WIB | Periode Aktif: ' + activePeriod
+    'Diperbarui: ' + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd/MM/yyyy HH:mm') + ' WIB | Rincian 2 Bulan Berjalan: ' + prevPeriod + ' s.d. ' + activePeriod
   ).setFontColor('#475569').setFontSize(10);
 
   var kpiRows = [
-    ['Ringkasan Keuangan', 'Nilai'],
-    ['Saldo Kas Saat Ini', saldo],
-    ['Total Kas Masuk (Kumulatif)', totalMasuk],
-    ['Total Kas Keluar (Kumulatif)', totalKeluar],
+    ['Ringkasan Keuangan (Saldo Bergulir)', 'Nilai'],
+    ['Saldo Kas Saat Ini (Bergulir)', saldo],
+    ['Closing Akhir Bulan Sebelumnya (' + prevPeriod + ')', openingBalance],
+    ['Kas Masuk Bulan Berjalan (' + activePeriod + ')', currMasuk],
+    ['Kas Keluar Bulan Berjalan (' + activePeriod + ')', currKeluar],
+    ['Closing / Dilanjutkan (' + activePeriod + ')', closingActivePeriod],
     ['Tarif Iuran Bulanan Default', monthlyDues],
     ['Warga Aktif Terdaftar', residents.filter(function (x) { return x.isActive; }).length],
     ['Warga Belum Lunas / Menunggak', arrearsRows.length],
   ];
   summarySheet.getRange(4, 1, kpiRows.length, 2).setValues(kpiRows);
   summarySheet.getRange(4, 1, 1, 2).setBackground('#0F766E').setFontColor('#FFFFFF').setFontWeight('bold');
-  summarySheet.getRange('B5:B8').setNumberFormat('#,##0');
+  summarySheet.getRange('B5:B10').setNumberFormat('#,##0');
 
-  var mutasiStart = 13;
+  var mutasiStart = 15;
   summarySheet.getRange(mutasiStart, 1, 1, 6).setValues([
-    ['5 Mutasi Kas Terbaru', 'Tipe', 'Kategori', 'Keterangan', 'Pihak', 'Nominal']
+    ['5 Mutasi Kas Terbaru (' + prevPeriod + ' – ' + activePeriod + ')', 'Tipe', 'Kategori', 'Keterangan', 'Pihak', 'Nominal']
   ]).setBackground('#0F766E').setFontColor('#FFFFFF').setFontWeight('bold');
   var top5Mutasi = allTx.slice(0, 5);
   if (top5Mutasi.length > 0) {
@@ -1046,6 +1078,14 @@ function formatPeriodCell_(val) {
 
 function getCurrentPeriodJakarta_() {
   return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM');
+}
+
+function shiftPeriodStr_(period, deltaMonths) {
+  var parts = String(period || '').split('-');
+  var y = Number(parts[0]) || new Date().getFullYear();
+  var m = (Number(parts[1]) || 1) - 1;
+  var dt = new Date(y, m + deltaMonths, 1);
+  return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
 }
 
 function enumeratePeriods_(startPeriod, endPeriod) {

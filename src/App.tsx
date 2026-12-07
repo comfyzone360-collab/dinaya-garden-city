@@ -9,15 +9,14 @@ import {
   ChevronRight,
   Copy,
   Download,
-  ExternalLink,
-  FileSpreadsheet,
   History,
   Home,
   LayoutDashboard,
+  LogOut,
   Plus,
   Receipt,
-  RefreshCw,
   Search,
+  Settings,
   Settings2,
   Trash2,
   Users,
@@ -36,6 +35,7 @@ import {
 import { BILLING_START_PERIOD, DuesPayModal } from './components/DuesPayModal.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { ResidentModal } from './components/ResidentModal.tsx';
+import { SettingsPanel } from './components/SettingsPanel.tsx';
 import { SpreadsheetModal } from './components/SpreadsheetModal.tsx';
 import { TransactionModal } from './components/TransactionModal.tsx';
 import type { BillingPayload } from './lib/billing.ts';
@@ -48,6 +48,7 @@ import {
   getCurrentPeriod,
   getShortMonthLabel,
   shiftPeriod,
+  type AppLang,
 } from './lib/format.ts';
 import {
   clearCachedAccessToken,
@@ -56,6 +57,14 @@ import {
   googleSignOut,
   initGoogleAuth,
 } from './lib/googleAuth.ts';
+import {
+  getAuditActionLabel,
+  getAuditEntityLabel,
+  getInitialLang,
+  translateCategory,
+  translateHouseStatus,
+  translatePaymentMethod,
+} from './lib/i18n.ts';
 import {
   KAS_KELUAR_CATEGORIES,
   KAS_MASUK_CATEGORIES,
@@ -68,17 +77,8 @@ import {
   type TransactionType,
 } from './types.ts';
 
-type NavTab = 'ringkasan' | 'iuran' | 'masuk' | 'keluar' | 'warga' | 'histori';
+type NavTab = 'ringkasan' | 'iuran' | 'masuk' | 'keluar' | 'warga' | 'histori' | 'pengaturan';
 type DuesFilter = 'belum' | 'semua' | 'lunas';
-
-const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
-  iuran: 'Iuran Warga',
-  kas_masuk: 'Kas Masuk',
-  kas_keluar: 'Kas Keluar',
-  warga: 'Data Warga',
-  pengaturan: 'Pengaturan',
-  spreadsheet: 'Spreadsheet',
-};
 
 const EMPTY_STATE: PublicAppState = {
   residents: [],
@@ -107,6 +107,9 @@ const EMPTY_STATE: PublicAppState = {
 };
 
 export default function App() {
+  const [lang, setLang] = useState<AppLang>(getInitialLang);
+  const isEn = lang === 'en';
+
   const [appState, setAppState] = useState<PublicAppState>(EMPTY_STATE);
   const [loading, setLoading] = useState(true);
   const [bannerError, setBannerError] = useState('');
@@ -133,7 +136,7 @@ export default function App() {
   const [allowedEmails, setAllowedEmails] = useState<string[]>([]);
 
   // Modals
-  const [sheetModalOpen, setSheetModalOpen] = useState(false);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txModalType, setTxModalType] = useState<TransactionType>('masuk');
   const [catManager, setCatManager] = useState<{ open: boolean; type: TransactionType }>({
@@ -158,6 +161,17 @@ export default function App() {
   }>({ open: false, mode: 'view', resident: null });
   const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('dinaya_lang', lang);
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+  }, [lang]);
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -174,17 +188,25 @@ export default function App() {
       }
       const res = await fetch('/api/state', { headers });
       if (!res.ok) {
-        throw new Error('Gagal memuat data aplikasi.');
+        throw new Error(
+          lang === 'en' ? 'Failed to load application data.' : 'Gagal memuat data aplikasi.',
+        );
       }
       const data = (await res.json()) as PublicAppState;
       setAppState(data);
       setBannerError('');
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Gagal terhubung ke server.');
+      setBannerError(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Failed to connect to server.'
+            : 'Gagal terhubung ke server.',
+      );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [lang]);
 
   const fetchPengurusMeta = useCallback(async (token: string) => {
     try {
@@ -242,7 +264,11 @@ export default function App() {
     async <T,>(url: string, method: string, body?: unknown): Promise<T> => {
       const token = getCachedAccessToken() ?? accessToken;
       if (!token) {
-        throw new Error('Silakan masuk dengan akun Google Pengurus terlebih dahulu.');
+        throw new Error(
+          isEn
+            ? 'Please sign in with an authorized admin Google account first.'
+            : 'Silakan masuk dengan akun Google Pengurus terlebih dahulu.',
+        );
       }
       const res = await fetch(url, {
         method,
@@ -258,11 +284,16 @@ export default function App() {
           clearCachedAccessToken();
           setAccessToken(null);
         }
-        throw new Error(json.error || 'Terjadi kesalahan saat menyimpan data.');
+        throw new Error(
+          json.error ||
+            (isEn
+              ? 'An error occurred while saving data.'
+              : 'Terjadi kesalahan saat menyimpan data.'),
+        );
       }
       return json;
     },
-    [accessToken],
+    [accessToken, isEn],
   );
 
   const handleGoogleLogin = async () => {
@@ -271,7 +302,9 @@ export default function App() {
     setAccessToken(newToken);
     await fetchState(newToken);
     await fetchPengurusMeta(newToken);
-    showToast(`Masuk sebagai ${user.email}`);
+    setLoginModalOpen(false);
+    setActiveTab('ringkasan');
+    showToast(isEn ? `Signed in as ${user.email}` : `Masuk sebagai ${user.email}`);
   };
 
   const handleGoogleLogout = async () => {
@@ -279,8 +312,10 @@ export default function App() {
     setGoogleEmail(null);
     setAccessToken(null);
     setAllowedEmails([]);
+    setLoginModalOpen(false);
+    setActiveTab('ringkasan');
     await fetchState(null);
-    showToast('Keluar dari sesi pengurus.');
+    showToast(isEn ? 'Signed out from admin session.' : 'Keluar dari sesi pengurus.');
   };
 
   // Derived data
@@ -324,7 +359,8 @@ export default function App() {
     let monthKeluar = 0;
 
     for (const tx of appState.transactions) {
-      const inSelectedMonth = tx.date.startsWith(selectedPeriod);
+      const txPeriod = tx.date.slice(0, 7);
+      const inSelectedMonth = txPeriod === selectedPeriod;
       if (tx.type === 'masuk') {
         totalMasuk += tx.amount;
         if (inSelectedMonth) monthMasuk += tx.amount;
@@ -535,7 +571,6 @@ export default function App() {
 
   // Open Receipt / Billing Modal
   const openReceiptForPayment = (resident: Resident, payment: DuesPayment) => {
-    // Group all payments recorded on the same paidAt date for this resident for unified receipt
     const sameDayPayments = appState.duesPayments
       .filter((d) => d.residentId === resident.id && d.paidAt === payment.paidAt)
       .sort((a, b) => a.period.localeCompare(b.period));
@@ -582,137 +617,14 @@ export default function App() {
           setConfirmState(null);
         } catch (err) {
           setConfirmState(null);
-          setBannerError(err instanceof Error ? err.message : 'Operasi gagal dijalankan.');
+          setBannerError(
+            err instanceof Error
+              ? err.message
+              : isEn
+                ? 'Operation failed.'
+                : 'Operasi gagal dijalankan.',
+          );
         }
-      },
-    });
-  };
-
-  const handleCreateSpreadsheet = (title: string) => {
-    openConfirm({
-      title: 'Buat Database Google Spreadsheet Baru?',
-      description:
-        'Sistem akan membuat file Google Spreadsheet baru di akun Google Anda dengan 5 tab dan mengisinya dengan 132 data warga Dinaya Garden City.',
-      details: [`Nama Spreadsheet: ${title || 'Database Kas Dinaya Garden City'}`],
-      confirmLabel: 'Buat & Isi Spreadsheet',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState }>('/api/sheets/create', 'POST', {
-          title,
-        });
-        setAppState(res.state);
-        showToast('Google Spreadsheet berhasil dibuat dan terhubung.');
-      },
-    });
-  };
-
-  const handleConnectSpreadsheet = (urlOrId: string) => {
-    openConfirm({
-      title: 'Hubungkan Google Spreadsheet?',
-      description:
-        'Aplikasi akan menyinkronkan tab Data_Warga, Iuran_Bulanan, Kas_Masuk, Kas_Keluar, dan Pengaturan pada Google Spreadsheet tersebut.',
-      details: [`Target: ${urlOrId}`],
-      confirmLabel: 'Hubungkan Spreadsheet',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState; hadExistingData: boolean }>(
-          '/api/sheets/connect',
-          'POST',
-          { spreadsheetUrlOrId: urlOrId },
-        );
-        setAppState(res.state);
-        showToast(
-          res.hadExistingData
-            ? 'Spreadsheet terhubung dan data berhasil ditarik.'
-            : 'Spreadsheet terhubung dan data awal warga berhasil diisi.',
-        );
-      },
-    });
-  };
-
-  const handleSyncFromSheet = () => {
-    openConfirm({
-      title: 'Tarik Data Terbaru dari Google Sheets?',
-      description:
-        'Tampilan aplikasi warga dan pengurus akan diperbarui mengikuti isi terbaru di Google Spreadsheet.',
-      details: appState.spreadsheet.title ? [`Spreadsheet: ${appState.spreadsheet.title}`] : undefined,
-      confirmLabel: 'Sinkronkan Sekarang',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState }>('/api/sheets/sync', 'POST');
-        setAppState(res.state);
-        showToast('Data berhasil disinkronkan dari Google Sheets.');
-      },
-    });
-  };
-
-  const handlePushToSheet = () => {
-    openConfirm({
-      title: 'Kirim Ulang Semua Data ke Google Sheets?',
-      description:
-        'Seluruh 5 tab di Google Spreadsheet terhubung akan ditulis ulang agar sama persis dengan kondisi aplikasi saat ini.',
-      details: appState.spreadsheet.title ? [`Spreadsheet: ${appState.spreadsheet.title}`] : undefined,
-      confirmLabel: 'Tulis ke Spreadsheet',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState }>('/api/sheets/push', 'POST');
-        setAppState(res.state);
-        showToast('Semua data berhasil ditulis ke Google Sheets.');
-      },
-    });
-  };
-
-  const handleConnectAppsScript = (appsScriptUrl: string) => {
-    openConfirm({
-      title: 'Hubungkan Web App Google Apps Script?',
-      description:
-        'Aplikasi akan menyambung ke endpoint deployment Apps Script (/exec) untuk sinkronisasi Google Sheets & memperbarui tab Ringkasan_Kas.',
-      details: [`URL: ${appsScriptUrl}`],
-      confirmLabel: 'Hubungkan Apps Script',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState; hadExistingData: boolean }>(
-          '/api/apps-script/connect',
-          'POST',
-          { appsScriptUrl },
-        );
-        setAppState(res.state);
-        showToast(
-          res.hadExistingData
-            ? 'Apps Script terhubung dan data berhasil ditarik.'
-            : 'Apps Script terhubung dan data awal warga berhasil dikirim.',
-        );
-      },
-    });
-  };
-
-  const handlePullAppsScript = (appsScriptUrl: string) => {
-    openConfirm({
-      title: 'Tarik Data via Google Apps Script?',
-      description:
-        'Data warga, iuran, mutasi kas, dan pengaturan akan diperbarui mengikuti isi terbaru dari deployment Apps Script.',
-      confirmLabel: 'Tarik Data',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState }>(
-          '/api/apps-script/pull',
-          'POST',
-          { appsScriptUrl },
-        );
-        setAppState(res.state);
-        showToast('Data berhasil ditarik via Google Apps Script.');
-      },
-    });
-  };
-
-  const handlePushAppsScript = (appsScriptUrl: string) => {
-    openConfirm({
-      title: 'Kirim Data via Google Apps Script?',
-      description:
-        'Seluruh data aplikasi akan dikirim ke Spreadsheet via Apps Script dan tab Ringkasan_Kas otomatis diperbarui.',
-      confirmLabel: 'Kirim via Apps Script',
-      onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState }>(
-          '/api/apps-script/push',
-          'POST',
-          { appsScriptUrl },
-        );
-        setAppState(res.state);
-        showToast('Semua data berhasil dikirim via Google Apps Script.');
       },
     });
   };
@@ -722,14 +634,17 @@ export default function App() {
     nextAllowedEmails: string[],
   ) => {
     openConfirm({
-      title: 'Simpan Pengaturan ke Google Spreadsheet?',
-      description:
-        'Nominal iuran bulanan, informasi rekening, dan daftar email pengurus akan diperbarui.',
+      title: isEn ? 'Save Application Settings?' : 'Simpan Pengaturan Aplikasi?',
+      description: isEn
+        ? 'Monthly dues amount, payment bank info, and authorized admin emails will be updated.'
+        : 'Nominal iuran bulanan, informasi rekening, dan daftar email pengurus akan diperbarui.',
       details: [
-        `Iuran Bulanan: ${formatRupiah(nextSettings.monthlyDuesAmount ?? appState.settings.monthlyDuesAmount)}`,
-        `Bendahara: ${nextSettings.treasurerName || '-'}`,
+        `${isEn ? 'Monthly Dues' : 'Iuran Bulanan'}: ${formatRupiah(
+          nextSettings.monthlyDuesAmount ?? appState.settings.monthlyDuesAmount,
+        )}`,
+        `${isEn ? 'Treasurer' : 'Bendahara'}: ${nextSettings.treasurerName || '-'}`,
       ],
-      confirmLabel: 'Simpan Pengaturan',
+      confirmLabel: isEn ? 'Save Settings' : 'Simpan Pengaturan',
       onConfirm: async () => {
         const res = await apiMutate<{ state: PublicAppState; allowedEmails: string[] }>(
           '/api/settings',
@@ -738,7 +653,7 @@ export default function App() {
         );
         setAppState(res.state);
         setAllowedEmails(res.allowedEmails);
-        showToast('Pengaturan berhasil disimpan.');
+        showToast(isEn ? 'Settings saved successfully.' : 'Pengaturan berhasil disimpan.');
       },
     });
   };
@@ -746,20 +661,24 @@ export default function App() {
   const handleSaveCategories = (nextMasuk: string[], nextKeluar: string[]) => {
     setCatManager((prev) => ({ ...prev, open: false }));
     openConfirm({
-      title: 'Simpan Daftar Kategori ke Google Sheets?',
-      description: 'Daftar pilihan kategori untuk Kas Masuk dan Kas Keluar akan diperbarui.',
+      title: isEn ? 'Save Category List?' : 'Simpan Daftar Kategori?',
+      description: isEn
+        ? 'Category options for Cash Inflow and Cash Outflow will be updated.'
+        : 'Daftar pilihan kategori untuk Kas Masuk dan Kas Keluar akan diperbarui.',
       details: [
-        `Kategori Kas Masuk: ${nextMasuk.length} item`,
-        `Kategori Kas Keluar: ${nextKeluar.length} item`,
+        `${isEn ? 'Inflow Categories' : 'Kategori Kas Masuk'}: ${nextMasuk.length} item`,
+        `${isEn ? 'Outflow Categories' : 'Kategori Kas Keluar'}: ${nextKeluar.length} item`,
       ],
-      confirmLabel: 'Simpan Kategori',
+      confirmLabel: isEn ? 'Save Categories' : 'Simpan Kategori',
       onConfirm: async () => {
         const res = await apiMutate<{ state: PublicAppState }>('/api/settings', 'PATCH', {
           kasMasukCategories: nextMasuk,
           kasKeluarCategories: nextKeluar,
         });
         setAppState(res.state);
-        showToast('Daftar kategori berhasil diperbarui.');
+        showToast(
+          isEn ? 'Category list updated successfully.' : 'Daftar kategori berhasil diperbarui.',
+        );
       },
     });
   };
@@ -767,14 +686,15 @@ export default function App() {
   const handleSaveDefaultDuesAmount = (nextAmount: number) => {
     setDuesDefaultModalOpen(false);
     openConfirm({
-      title: 'Ubah Default Besaran Iuran Bulanan?',
-      description:
-        'Besaran iuran default baru akan digunakan untuk pencatatan pembayaran dan tagihan warga berikutnya.',
+      title: isEn ? 'Update Default Monthly Dues?' : 'Ubah Default Besaran Iuran Bulanan?',
+      description: isEn
+        ? 'The new default dues amount will apply to future payments and resident invoices.'
+        : 'Besaran iuran default baru akan digunakan untuk pencatatan pembayaran dan tagihan warga berikutnya.',
       details: [
-        `Default Lama: ${formatRupiah(appState.settings.monthlyDuesAmount)}/bln`,
-        `Default Baru: ${formatRupiah(nextAmount)}/bln`,
+        `${isEn ? 'Previous Default' : 'Default Lama'}: ${formatRupiah(appState.settings.monthlyDuesAmount)}/${isEn ? 'mo' : 'bln'}`,
+        `${isEn ? 'New Default' : 'Default Baru'}: ${formatRupiah(nextAmount)}/${isEn ? 'mo' : 'bln'}`,
       ],
-      confirmLabel: 'Simpan Default Iuran',
+      confirmLabel: isEn ? 'Save Default Dues' : 'Simpan Default Iuran',
       onConfirm: async () => {
         const res = await apiMutate<{ state: PublicAppState; allowedEmails: string[] }>(
           '/api/settings',
@@ -785,7 +705,11 @@ export default function App() {
         if (res.allowedEmails?.length) {
           setAllowedEmails(res.allowedEmails);
         }
-        showToast(`Default iuran bulanan diubah menjadi ${formatRupiah(nextAmount)}.`);
+        showToast(
+          isEn
+            ? `Default monthly dues updated to ${formatRupiah(nextAmount)}.`
+            : `Default iuran bulanan diubah menjadi ${formatRupiah(nextAmount)}.`,
+        );
       },
     });
   };
@@ -803,18 +727,23 @@ export default function App() {
     const total = payload.amountPerMonth * payload.periods.length;
     const details = [
       `Unit: ${payload.resident.id} (${payload.resident.namaPengontrak || payload.resident.namaKonsumen})`,
-      `Jumlah: ${payload.periods.length} bulan (${payload.periods.map(formatPeriodLabel).join(', ')})`,
-      `Total: ${formatRupiah(total)} (${payload.method})`,
+      `${isEn ? 'Months' : 'Jumlah'}: ${payload.periods.length} ${isEn ? 'mo' : 'bulan'} (${payload.periods
+        .map((p) => formatPeriodLabel(p, lang))
+        .join(', ')})`,
+      `Total: ${formatRupiah(total)} (${translatePaymentMethod(payload.method, lang)})`,
     ];
     if (payload.saveAsDefault) {
-      details.push(`Ubah default iuran: ${formatRupiah(payload.amountPerMonth)}/bln`);
+      details.push(
+        `${isEn ? 'Update default dues' : 'Ubah default iuran'}: ${formatRupiah(payload.amountPerMonth)}/${isEn ? 'mo' : 'bln'}`,
+      );
     }
     openConfirm({
-      title: 'Simpan Pembayaran Iuran ke Google Sheets?',
-      description:
-        'Pembayaran akan dicatat ke Iuran_Bulanan dan otomatis masuk ke buku Kas Masuk. Setelah tersimpan, bukti bayar WhatsApp/PDF akan siap dikirim.',
+      title: isEn ? 'Save Dues Payment?' : 'Simpan Pembayaran Iuran?',
+      description: isEn
+        ? 'The payment will be recorded in Resident Dues and automatically added to the Cash Inflow ledger. WhatsApp/PDF receipt will be ready afterwards.'
+        : 'Pembayaran akan dicatat ke daftar iuran dan otomatis masuk ke buku Kas Masuk. Setelah tersimpan, bukti bayar WhatsApp/PDF akan siap dikirim.',
       details,
-      confirmLabel: 'Simpan & Buat Bukti Bayar',
+      confirmLabel: isEn ? 'Save & Generate Receipt' : 'Simpan & Buat Bukti Bayar',
       onConfirm: async () => {
         const res = await apiMutate<{
           state: PublicAppState;
@@ -840,8 +769,12 @@ export default function App() {
         setAppState(latestState);
         showToast(
           payload.saveAsDefault
-            ? `Pembayaran ${payload.resident.id} (${payload.periods.length} bln) tersimpan & default iuran diperbarui.`
-            : `Pembayaran ${payload.resident.id} (${payload.periods.length} bulan) tersimpan.`,
+            ? isEn
+              ? `Payment ${payload.resident.id} (${payload.periods.length} mo) saved & default dues updated.`
+              : `Pembayaran ${payload.resident.id} (${payload.periods.length} bln) tersimpan & default iuran diperbarui.`
+            : isEn
+              ? `Payment ${payload.resident.id} (${payload.periods.length} mo) saved.`
+              : `Pembayaran ${payload.resident.id} (${payload.periods.length} bulan) tersimpan.`,
         );
         const created = res.createdPayments ?? [];
         setBillingModalPayload({
@@ -863,14 +796,15 @@ export default function App() {
 
   const handleUnpayDues = (resident: Resident) => {
     openConfirm({
-      title: 'Batalkan Pembayaran Bulan Ini?',
-      description:
-        'Status pembayaran bulan ini akan dikembalikan menjadi Belum Bayar dan transaksi Kas Masuk terkait akan dihapus dari Google Sheets.',
+      title: isEn ? 'Cancel This Month Payment?' : 'Batalkan Pembayaran Bulan Ini?',
+      description: isEn
+        ? 'The dues status for this period will revert to Unpaid and the linked Cash Inflow entry will be removed.'
+        : 'Status pembayaran bulan ini akan dikembalikan menjadi Belum Bayar dan transaksi Kas Masuk terkait akan dihapus.',
       details: [
         `Unit: ${resident.id} (${resident.namaPengontrak || resident.namaKonsumen})`,
-        `Periode: ${formatPeriodLabel(selectedPeriod)}`,
+        `${isEn ? 'Period' : 'Periode'}: ${formatPeriodLabel(selectedPeriod, lang)}`,
       ],
-      confirmLabel: 'Batalkan Pembayaran',
+      confirmLabel: isEn ? 'Cancel Payment' : 'Batalkan Pembayaran',
       tone: 'danger',
       onConfirm: async () => {
         const res = await apiMutate<{ state: PublicAppState }>('/api/dues/toggle', 'POST', {
@@ -879,7 +813,11 @@ export default function App() {
           action: 'unpay',
         });
         setAppState(res.state);
-        showToast(`Pembayaran ${resident.id} periode ${formatPeriodLabel(selectedPeriod)} dibatalkan.`);
+        showToast(
+          isEn
+            ? `Payment for ${resident.id} (${formatPeriodLabel(selectedPeriod, 'en')}) cancelled.`
+            : `Pembayaran ${resident.id} periode ${formatPeriodLabel(selectedPeriod, 'id')} dibatalkan.`,
+        );
       },
     });
   };
@@ -896,34 +834,42 @@ export default function App() {
   }) => {
     setTxModalOpen(false);
     openConfirm({
-      title: `Simpan ${payload.type === 'masuk' ? 'Uang Kas Masuk' : 'Uang Kas Keluar'} ke Google Sheets?`,
-      description: 'Transaksi ini akan ditambahkan ke buku kas dan langsung terlihat oleh seluruh warga.',
+      title: isEn
+        ? `Save ${payload.type === 'masuk' ? 'Cash Inflow' : 'Cash Outflow'}?`
+        : `Simpan ${payload.type === 'masuk' ? 'Uang Kas Masuk' : 'Uang Kas Keluar'}?`,
+      description: isEn
+        ? 'This transaction will be added to the cash ledger and immediately visible to residents.'
+        : 'Transaksi ini akan ditambahkan ke buku kas dan langsung terlihat oleh seluruh warga.',
       details: [
-        `Tanggal: ${formatDateId(payload.date)} · Kategori: ${payload.category}`,
-        `Nominal: ${formatRupiah(payload.amount)} (${payload.method})`,
-        `Keterangan: ${payload.description}`,
+        `${isEn ? 'Date' : 'Tanggal'}: ${formatDateId(payload.date, lang)} · ${isEn ? 'Category' : 'Kategori'}: ${translateCategory(payload.category, lang)}`,
+        `${isEn ? 'Amount' : 'Nominal'}: ${formatRupiah(payload.amount)} (${translatePaymentMethod(payload.method, lang)})`,
+        `${isEn ? 'Description' : 'Keterangan'}: ${payload.description}`,
       ],
-      confirmLabel: 'Simpan Transaksi',
+      confirmLabel: isEn ? 'Save Transaction' : 'Simpan Transaksi',
       onConfirm: async () => {
         const res = await apiMutate<{ state: PublicAppState }>('/api/transactions', 'POST', payload);
         setAppState(res.state);
-        showToast('Transaksi kas berhasil dicatat.');
+        showToast(isEn ? 'Cash transaction recorded.' : 'Transaksi kas berhasil dicatat.');
       },
     });
   };
 
   const handleDeleteTransaction = (tx: (typeof appState.transactions)[number]) => {
     openConfirm({
-      title: 'Hapus Catatan Transaksi Kas?',
+      title: isEn ? 'Delete Cash Transaction?' : 'Hapus Catatan Transaksi Kas?',
       description: tx.residentId
-        ? 'Transaksi ini terhubung dengan iuran warga. Menghapusnya akan mengubah status iuran warga tersebut menjadi Belum Bayar di Google Sheets.'
-        : 'Transaksi ini akan dihapus permanen dari buku kas dan Google Sheets.',
+        ? isEn
+          ? 'This entry is linked to resident dues. Deleting it will revert that resident status to Unpaid.'
+          : 'Transaksi ini terhubung dengan iuran warga. Menghapusnya akan mengubah status iuran warga tersebut menjadi Belum Bayar.'
+        : isEn
+          ? 'This transaction will be permanently deleted from the cash ledger.'
+          : 'Transaksi ini akan dihapus permanen dari buku kas.',
       details: [
-        `${tx.type === 'masuk' ? 'Kas Masuk' : 'Kas Keluar'} · ${formatDateId(tx.date)}`,
-        `${tx.category} — ${formatRupiah(tx.amount)}`,
+        `${tx.type === 'masuk' ? (isEn ? 'Cash Inflow' : 'Kas Masuk') : isEn ? 'Cash Outflow' : 'Kas Keluar'} · ${formatDateId(tx.date, lang)}`,
+        `${translateCategory(tx.category, lang)} — ${formatRupiah(tx.amount)}`,
         tx.description,
       ],
-      confirmLabel: 'Hapus Transaksi',
+      confirmLabel: isEn ? 'Delete Transaction' : 'Hapus Transaksi',
       tone: 'danger',
       onConfirm: async () => {
         const res = await apiMutate<{ state: PublicAppState }>(
@@ -931,7 +877,7 @@ export default function App() {
           'DELETE',
         );
         setAppState(res.state);
-        showToast('Transaksi berhasil dihapus.');
+        showToast(isEn ? 'Transaction deleted.' : 'Transaksi berhasil dihapus.');
       },
     });
   };
@@ -942,14 +888,23 @@ export default function App() {
   ) => {
     setResidentModal({ open: false, mode: 'view', resident: null });
     openConfirm({
-      title: mode === 'create' ? 'Tambah Warga Baru ke Google Sheets?' : 'Perbarui Data Warga di Google Sheets?',
-      description: 'Perubahan data penghuni akan diperbarui pada tab Data_Warga.',
+      title:
+        mode === 'create'
+          ? isEn
+            ? 'Add New Resident?'
+            : 'Tambah Warga Baru?'
+          : isEn
+            ? 'Update Resident Data?'
+            : 'Perbarui Data Warga?',
+      description: isEn
+        ? 'Resident unit information will be saved to the community directory.'
+        : 'Perubahan data penghuni akan disimpan ke direktori warga.',
       details: [
         `Unit: ${payload.blok}-${payload.noRumah.padStart(2, '0')}`,
-        `Nama Pemilik: ${payload.namaKonsumen}`,
-        `Status Hunian: ${payload.statusRumah ?? 'Dihuni Pemilik'}`,
+        `${isEn ? 'Owner Name' : 'Nama Pemilik'}: ${payload.namaKonsumen}`,
+        `${isEn ? 'Occupancy Status' : 'Status Hunian'}: ${translateHouseStatus(payload.statusRumah ?? 'Dihuni Pemilik', lang)}`,
       ],
-      confirmLabel: 'Simpan Data Warga',
+      confirmLabel: isEn ? 'Save Resident' : 'Simpan Data Warga',
       onConfirm: async () => {
         const url =
           mode === 'create'
@@ -958,7 +913,15 @@ export default function App() {
         const method = mode === 'create' ? 'POST' : 'PATCH';
         const res = await apiMutate<{ state: PublicAppState }>(url, method, payload);
         setAppState(res.state);
-        showToast(mode === 'create' ? 'Warga baru berhasil ditambahkan.' : 'Data warga berhasil diperbarui.');
+        showToast(
+          mode === 'create'
+            ? isEn
+              ? 'New resident added.'
+              : 'Warga baru berhasil ditambahkan.'
+            : isEn
+              ? 'Resident data updated.'
+              : 'Data warga berhasil diperbarui.',
+        );
       },
     });
   };
@@ -966,13 +929,17 @@ export default function App() {
   const handleCopyPhone = (phone: string, label: string) => {
     if (!phone) return;
     void navigator.clipboard.writeText(phone);
-    showToast(`Nomor HP ${label} disalin: ${phone}`);
+    showToast(
+      isEn ? `Phone number for ${label} copied: ${phone}` : `Nomor HP ${label} disalin: ${phone}`,
+    );
   };
 
   const handleExportDuesCsv = () => {
     downloadCsv(
       `Iuran_Dinaya_${selectedPeriod}.csv`,
-      ['Unit', 'Blok', 'No_Rumah', 'Nama_Pemilik', 'Penghuni', 'Status_Iuran', 'Nominal', 'Tanggal_Bayar', 'Metode'],
+      isEn
+        ? ['Unit', 'Block', 'House_No', 'Owner_Name', 'Occupant', 'Status', 'Amount', 'Paid_Date', 'Method']
+        : ['Unit', 'Blok', 'No_Rumah', 'Nama_Pemilik', 'Penghuni', 'Status_Iuran', 'Nominal', 'Tanggal_Bayar', 'Metode'],
       filteredDuesResidents.map((r) => {
         const pay = paidMapForPeriod.get(r.id);
         return [
@@ -981,10 +948,10 @@ export default function App() {
           r.noRumah,
           r.namaKonsumen,
           r.namaPengontrak || r.namaKonsumen,
-          pay ? 'Lunas' : 'Belum Bayar',
+          pay ? (isEn ? 'Paid' : 'Lunas') : isEn ? 'Unpaid' : 'Belum Bayar',
           pay ? pay.amount : 0,
           pay ? pay.paidAt : '-',
-          pay ? pay.method : '-',
+          pay ? translatePaymentMethod(pay.method, lang) : '-',
         ];
       }),
     );
@@ -994,15 +961,27 @@ export default function App() {
     const rows = filteredTransactions.filter((t) => t.type === type);
     downloadCsv(
       `Kas_${type === 'masuk' ? 'Masuk' : 'Keluar'}_Dinaya_${txPeriodFilter === 'bulan' ? selectedPeriod : 'Semua'}.csv`,
-      ['ID', 'Tanggal', 'Kategori', type === 'masuk' ? 'Sumber' : 'Penerima', 'Keterangan', 'Nominal', 'Metode'],
-      rows.map((t) => [t.id, t.date, t.category, t.counterparty, t.description, t.amount, t.method]),
+      isEn
+        ? ['ID', 'Date', 'Category', type === 'masuk' ? 'Source' : 'Recipient', 'Description', 'Amount', 'Method']
+        : ['ID', 'Tanggal', 'Kategori', type === 'masuk' ? 'Sumber' : 'Penerima', 'Keterangan', 'Nominal', 'Metode'],
+      rows.map((t) => [
+        t.id,
+        t.date,
+        translateCategory(t.category, lang),
+        t.counterparty,
+        t.description,
+        t.amount,
+        translatePaymentMethod(t.method, lang),
+      ]),
     );
   };
 
   const handleExportResidentsCsv = () => {
     downloadCsv(
       'Data_Warga_Dinaya_Garden_City.csv',
-      ['No', 'Unit', 'Blok', 'No_Rumah', 'Nama_Pemilik', 'Nama_Pasangan', 'Status_Rumah', 'Nama_Pengontrak'],
+      isEn
+        ? ['No', 'Unit', 'Block', 'House_No', 'Owner_Name', 'Spouse', 'House_Status', 'Tenant_Name']
+        : ['No', 'Unit', 'Blok', 'No_Rumah', 'Nama_Pemilik', 'Nama_Pasangan', 'Status_Rumah', 'Nama_Pengontrak'],
       filteredDirectoryResidents.map((r) => [
         r.no,
         r.id,
@@ -1010,7 +989,7 @@ export default function App() {
         r.noRumah,
         r.namaKonsumen,
         r.namaPasangan,
-        r.statusRumah,
+        translateHouseStatus(r.statusRumah, lang),
         r.namaPengontrak,
       ]),
     );
@@ -1019,13 +998,15 @@ export default function App() {
   const handleExportHistoryCsv = () => {
     downloadCsv(
       'Histori_Perubahan_Dinaya_Garden_City.csv',
-      ['ID', 'Waktu', 'Admin', 'Menu', 'Aksi', 'Target', 'Ringkasan', 'Detail'],
+      isEn
+        ? ['ID', 'Time', 'Admin', 'Section', 'Action', 'Target', 'Summary', 'Details']
+        : ['ID', 'Waktu', 'Admin', 'Menu', 'Aksi', 'Target', 'Ringkasan', 'Detail'],
       filteredAuditLogs.map((l) => [
         l.id,
-        formatTimestampId(l.timestamp),
+        formatTimestampId(l.timestamp, lang),
         l.actorEmail,
-        AUDIT_ENTITY_LABELS[l.entity],
-        l.action,
+        getAuditEntityLabel(l.entity, lang),
+        getAuditActionLabel(l.action, lang),
         l.targetId,
         l.summary,
         l.details,
@@ -1034,12 +1015,48 @@ export default function App() {
   };
 
   const allNavItems: { id: NavTab; label: string; shortLabel: string; icon: typeof LayoutDashboard }[] = [
-    { id: 'ringkasan', label: 'Ringkasan', shortLabel: 'Ringkas', icon: LayoutDashboard },
-    { id: 'iuran', label: 'Iuran Warga', shortLabel: 'Iuran', icon: Home },
-    { id: 'masuk', label: 'Kas Masuk', shortLabel: 'Masuk', icon: ArrowDownLeft },
-    { id: 'keluar', label: 'Kas Keluar', shortLabel: 'Keluar', icon: ArrowUpRight },
-    { id: 'warga', label: 'Data Warga', shortLabel: 'Warga', icon: Users },
-    { id: 'histori', label: 'Histori', shortLabel: 'Histori', icon: History },
+    {
+      id: 'ringkasan',
+      label: isEn ? 'Summary' : 'Ringkasan',
+      shortLabel: isEn ? 'Home' : 'Ringkas',
+      icon: LayoutDashboard,
+    },
+    {
+      id: 'iuran',
+      label: isEn ? 'Dues' : 'Iuran Warga',
+      shortLabel: isEn ? 'Dues' : 'Iuran',
+      icon: Home,
+    },
+    {
+      id: 'masuk',
+      label: isEn ? 'Inflow' : 'Kas Masuk',
+      shortLabel: isEn ? 'Inflow' : 'Masuk',
+      icon: ArrowDownLeft,
+    },
+    {
+      id: 'keluar',
+      label: isEn ? 'Outflow' : 'Kas Keluar',
+      shortLabel: isEn ? 'Outflow' : 'Keluar',
+      icon: ArrowUpRight,
+    },
+    {
+      id: 'warga',
+      label: isEn ? 'Residents' : 'Data Warga',
+      shortLabel: isEn ? 'Units' : 'Warga',
+      icon: Users,
+    },
+    {
+      id: 'histori',
+      label: isEn ? 'History' : 'Histori',
+      shortLabel: isEn ? 'History' : 'Histori',
+      icon: History,
+    },
+    {
+      id: 'pengaturan',
+      label: isEn ? 'Settings' : 'Pengaturan',
+      shortLabel: isEn ? 'Setup' : 'Atur',
+      icon: Settings,
+    },
   ];
 
   const visibleNavItems = appState.isPengurus ? allNavItems : [allNavItems[0]];
@@ -1053,7 +1070,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Sticky Header stays above modals (z-50) for continuous context & easy input */}
       <header className="sticky top-0 z-50 h-[58px] sm:h-[62px] border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between gap-4 sm:gap-6 px-4 sm:px-6">
+        <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between gap-3 sm:gap-5 px-4 sm:px-6">
           <a
             href="#top"
             onClick={(e) => {
@@ -1072,7 +1089,7 @@ export default function App() {
             </span>
           </a>
 
-          <nav className="hidden md:flex items-center gap-5" aria-label="Navigasi utama">
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-5" aria-label={isEn ? 'Main navigation' : 'Navigasi utama'}>
             {visibleNavItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -1096,14 +1113,55 @@ export default function App() {
             })}
           </nav>
 
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => setSheetModalOpen(true)}
-              className="min-h-[40px] rounded-lg bg-[#122320] px-3.5 sm:px-4 py-2 text-xs font-semibold text-[#E8D5A7] transition-colors hover:bg-[#19302C] whitespace-nowrap shrink-0 cursor-pointer"
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Compact Dual-Language Switcher (ID | EN) */}
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+              role="group"
+              aria-label={isEn ? 'Language switcher' : 'Pilih bahasa'}
             >
-              {appState.isPengurus ? 'Kelola Sheets' : 'Masuk Admin'}
-            </button>
+              <button
+                type="button"
+                onClick={() => setLang('id')}
+                className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  lang === 'id'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                ID
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  lang === 'en'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+
+            {appState.isPengurus && accessToken ? (
+              <button
+                type="button"
+                onClick={() => void handleGoogleLogout()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5 text-slate-500" />
+                <span>{isEn ? 'Sign Out' : 'Keluar'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(true)}
+                className="min-h-[38px] rounded-lg bg-[#122320] px-3.5 sm:px-4 py-1.5 text-xs font-semibold text-[#E8D5A7] transition-colors hover:bg-[#19302C] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isEn ? 'Admin Sign In' : 'Masuk Admin'}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -1113,37 +1171,28 @@ export default function App() {
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-              Transparansi Kas & Iuran Bulanan
+              {isEn
+                ? 'Community Cash & Monthly Dues Transparency'
+                : 'Transparansi Kas & Iuran Bulanan'}
             </h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-              <span>{activeResidents.length} Unit</span>
+              <span>
+                {activeResidents.length} {isEn ? 'Units' : 'Unit'}
+              </span>
               <span aria-hidden="true">·</span>
               <span>
-                Iuran{' '}
+                {isEn ? 'Dues' : 'Iuran'}{' '}
                 <strong className="font-mono-tabular font-semibold text-slate-700">
                   {formatRupiah(appState.settings.monthlyDuesAmount)}
                 </strong>
-                /bln
+                /{isEn ? 'mo' : 'bln'}
               </span>
-              <span aria-hidden="true">·</span>
-              {appState.spreadsheet.connected ? (
-                <a
-                  href={appState.spreadsheet.spreadsheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-teal-700 hover:underline"
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <span>Google Sheets Aktif</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : (
-                <span>Google Sheets belum ditautkan</span>
-              )}
               {appState.settings.bankInfo && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-slate-700">Rek: {appState.settings.bankInfo}</span>
+                  <span className="text-slate-700">
+                    {isEn ? 'Acc' : 'Rek'}: {appState.settings.bankInfo}
+                  </span>
                 </>
               )}
             </div>
@@ -1161,25 +1210,25 @@ export default function App() {
                     return prev < BILLING_START_PERIOD ? BILLING_START_PERIOD : prev;
                   })
                 }
-                aria-label="Bulan sebelumnya"
+                aria-label={isEn ? 'Previous month' : 'Bulan sebelumnya'}
                 className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-l-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="min-w-[124px] px-1 text-center text-xs font-semibold text-slate-900 whitespace-nowrap">
-                {formatPeriodLabel(selectedPeriod)}
+                {formatPeriodLabel(selectedPeriod, lang)}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedPeriod((p) => shiftPeriod(p, 1))}
-                aria-label="Bulan berikutnya"
+                aria-label={isEn ? 'Next month' : 'Bulan berikutnya'}
                 className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-r-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
 
-            <PWAInstallButton />
+            <PWAInstallButton lang={lang} />
 
             <button
               type="button"
@@ -1193,7 +1242,7 @@ export default function App() {
               }`}
             >
               <Bell className="h-3.5 w-3.5" />
-              <span>Notifikasi</span>
+              <span>{isEn ? 'Notifications' : 'Notifikasi'}</span>
               {arrearsNotifications.length > 0 && (
                 <span className="font-mono-tabular font-bold">
                   ({arrearsNotifications.length})
@@ -1202,29 +1251,17 @@ export default function App() {
             </button>
 
             {appState.isPengurus && accessToken && (
-              <>
-                {appState.spreadsheet.connected && (
-                  <button
-                    type="button"
-                    onClick={handleSyncFromSheet}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5 text-teal-700" />
-                    <span className="hidden sm:inline">Sinkron Sheets</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTxModalType(activeTab === 'keluar' ? 'keluar' : 'masuk');
-                    setTxModalOpen(true);
-                  }}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Catat Kas</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  setTxModalType(activeTab === 'keluar' ? 'keluar' : 'masuk');
+                  setTxModalOpen(true);
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Record Cash' : 'Catat Kas'}</span>
+              </button>
             )}
           </div>
         </div>
@@ -1241,7 +1278,7 @@ export default function App() {
               onClick={() => setBannerError('')}
               className="text-xs font-semibold text-red-700 hover:underline cursor-pointer shrink-0"
             >
-              Tutup
+              {isEn ? 'Close' : 'Tutup'}
             </button>
           </div>
         )}
@@ -1268,16 +1305,30 @@ export default function App() {
               )}
               <div>
                 {overdueMoreThanOneCount > 0 ? (
+                  isEn ? (
+                    <span>
+                      <strong className="font-mono-tabular">{overdueMoreThanOneCount}</strong>{' '}
+                      residents overdue &gt; 1 month · Total{' '}
+                      <strong className="font-mono-tabular">{arrearsNotifications.length}</strong>{' '}
+                      unpaid units through {formatPeriodLabel(selectedPeriod, 'en')}.
+                    </span>
+                  ) : (
+                    <span>
+                      <strong className="font-mono-tabular">{overdueMoreThanOneCount}</strong> warga
+                      nunggak lebih dari 1 bulan · Total{' '}
+                      <strong className="font-mono-tabular">{arrearsNotifications.length}</strong>{' '}
+                      unit belum lunas s.d. {formatPeriodLabel(selectedPeriod, 'id')}.
+                    </span>
+                  )
+                ) : isEn ? (
                   <span>
-                    <strong className="font-mono-tabular">{overdueMoreThanOneCount}</strong> warga
-                    nunggak lebih dari 1 bulan · Total{' '}
                     <strong className="font-mono-tabular">{arrearsNotifications.length}</strong>{' '}
-                    unit belum lunas s.d. {formatPeriodLabel(selectedPeriod)}.
+                    residents have not paid dues for {formatPeriodLabel(selectedPeriod, 'en')}.
                   </span>
                 ) : (
                   <span>
                     <strong className="font-mono-tabular">{arrearsNotifications.length}</strong>{' '}
-                    warga belum membayar iuran periode {formatPeriodLabel(selectedPeriod)}.
+                    warga belum membayar iuran periode {formatPeriodLabel(selectedPeriod, 'id')}.
                   </span>
                 )}
               </div>
@@ -1289,35 +1340,44 @@ export default function App() {
                 onClick={() => setNotificationModalOpen(true)}
                 className="min-h-[36px] rounded-lg bg-white border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-900 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
               >
-                {appState.isPengurus ? 'Lihat & Kirim Pengingat WA →' : 'Lihat Daftar Tunggakan →'}
+                {appState.isPengurus
+                  ? isEn
+                    ? 'View & Send WA Reminder →'
+                    : 'Lihat & Kirim Pengingat WA →'
+                  : isEn
+                    ? 'View Arrears List →'
+                    : 'Lihat Daftar Tunggakan →'}
               </button>
               <button
                 type="button"
                 onClick={() => setNotifBannerDismissed(true)}
                 className="min-h-[36px] px-2 text-xs font-semibold opacity-75 hover:opacity-100 cursor-pointer"
               >
-                Tutup
+                {isEn ? 'Dismiss' : 'Tutup'}
               </button>
             </div>
           </div>
         )}
 
         {/* 4-Column KPI Strip (all cash figures clickable to audit source) */}
-        <section aria-label="Ringkasan Keuangan" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <section
+          aria-label={isEn ? 'Financial Summary' : 'Ringkasan Keuangan'}
+          className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+        >
           <button
             type="button"
             onClick={() => setCashBreakdown({ open: true, mode: 'saldo' })}
             className="group rounded-2xl border border-[#122320] bg-[#122320] p-4 sm:p-5 text-left text-white shadow-sm transition-all hover:bg-[#182E2A] cursor-pointer"
           >
             <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-[#E8D5A7]/85">
-              <span>Saldo Kas Saat Ini</span>
+              <span>{isEn ? 'Current Cash Balance' : 'Saldo Kas Saat Ini'}</span>
               <ChevronRight className="h-4 w-4 text-[#C6A562] transition-transform group-hover:translate-x-0.5" />
             </div>
             <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-white">
               {loading ? '...' : formatRupiah(financials.saldoKas)}
             </div>
-            <div className="mt-1.5 text-[11px] text-slate-300">
-              {appState.transactions.length} transaksi tercatat
+            <div className="mt-1.5 text-[11px] text-[#E8D5A7] group-hover:underline truncate">
+              {isEn ? '2-month breakdown & closing →' : 'Rincian 2 bulan & closing →'}
             </div>
           </button>
 
@@ -1327,14 +1387,17 @@ export default function App() {
             className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs transition-all hover:border-teal-600 hover:shadow-sm cursor-pointer"
           >
             <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
-              <span>Kas Masuk</span>
+              <span>{isEn ? 'Cash Inflow' : 'Kas Masuk'}</span>
               <ArrowDownLeft className="h-4 w-4 text-teal-700" />
             </div>
             <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-teal-800">
               {loading ? '...' : formatRupiah(financials.monthMasuk)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500 truncate">
-              Total: <span className="font-mono-tabular font-semibold text-slate-700">{formatRupiah(financials.totalMasuk)}</span>
+              Total:{' '}
+              <span className="font-mono-tabular font-semibold text-slate-700">
+                {formatRupiah(financials.totalMasuk)}
+              </span>
             </div>
           </button>
 
@@ -1344,14 +1407,17 @@ export default function App() {
             className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs transition-all hover:border-red-500 hover:shadow-sm cursor-pointer"
           >
             <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
-              <span>Kas Keluar</span>
+              <span>{isEn ? 'Cash Outflow' : 'Kas Keluar'}</span>
               <ArrowUpRight className="h-4 w-4 text-red-600" />
             </div>
             <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-red-700">
               {loading ? '...' : formatRupiah(financials.monthKeluar)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500 truncate">
-              Total: <span className="font-mono-tabular font-semibold text-slate-700">{formatRupiah(financials.totalKeluar)}</span>
+              Total:{' '}
+              <span className="font-mono-tabular font-semibold text-slate-700">
+                {formatRupiah(financials.totalKeluar)}
+              </span>
             </div>
           </button>
 
@@ -1366,27 +1432,31 @@ export default function App() {
               className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs transition-all hover:border-teal-600 hover:shadow-sm cursor-pointer"
             >
               <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
-                <span className="truncate">Iuran {formatPeriodLabel(selectedPeriod)}</span>
+                <span className="truncate">
+                  {isEn ? 'Dues' : 'Iuran'} {formatPeriodLabel(selectedPeriod, lang)}
+                </span>
                 <span className="shrink-0 font-semibold text-teal-700">{completionPct}%</span>
               </div>
               <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-slate-900">
                 {paidResidentsForPeriod.length}/{activeResidents.length}
               </div>
               <div className="mt-1.5 text-[11px] font-semibold text-red-700 group-hover:underline">
-                {unpaidResidentsForPeriod.length} belum bayar →
+                {unpaidResidentsForPeriod.length} {isEn ? 'unpaid →' : 'belum bayar →'}
               </div>
             </button>
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs">
               <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
-                <span className="truncate">Iuran {formatPeriodLabel(selectedPeriod)}</span>
+                <span className="truncate">
+                  {isEn ? 'Dues' : 'Iuran'} {formatPeriodLabel(selectedPeriod, lang)}
+                </span>
                 <span className="shrink-0 font-semibold text-teal-700">{completionPct}%</span>
               </div>
               <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-slate-900">
                 {paidResidentsForPeriod.length}/{activeResidents.length}
               </div>
               <div className="mt-1.5 text-[11px] font-semibold text-red-700">
-                {unpaidResidentsForPeriod.length} belum bayar
+                {unpaidResidentsForPeriod.length} {isEn ? 'unpaid' : 'belum bayar'}
               </div>
             </div>
           )}
@@ -1399,7 +1469,8 @@ export default function App() {
             <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
               <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5">
                 <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
-                  Progres per Blok — {formatPeriodLabel(selectedPeriod)}
+                  {isEn ? 'Progress by Block' : 'Progres per Blok'} —{' '}
+                  {formatPeriodLabel(selectedPeriod, lang)}
                 </h2>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -1407,7 +1478,7 @@ export default function App() {
                     onClick={() =>
                       blockScrollRef.current?.scrollBy({ left: -300, behavior: 'smooth' })
                     }
-                    aria-label="Geser blok ke kiri"
+                    aria-label={isEn ? 'Scroll blocks left' : 'Geser blok ke kiri'}
                     className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -1417,7 +1488,7 @@ export default function App() {
                     onClick={() =>
                       blockScrollRef.current?.scrollBy({ left: 300, behavior: 'smooth' })
                     }
-                    aria-label="Geser blok ke kanan"
+                    aria-label={isEn ? 'Scroll blocks right' : 'Geser blok ke kanan'}
                     className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
                   >
                     <ChevronRight className="h-4 w-4" />
@@ -1441,7 +1512,7 @@ export default function App() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-display text-sm font-bold text-slate-900">
-                          Blok {b.blok}
+                          {isEn ? `Block ${b.blok}` : `Blok ${b.blok}`}
                         </span>
                         <span className="font-mono-tabular text-xs font-semibold text-slate-700">
                           {b.lunas}/{b.total}
@@ -1457,7 +1528,13 @@ export default function App() {
 
                       <div className="mt-2.5 flex items-center justify-between text-[11px]">
                         <span className={`font-semibold ${allPaid ? 'text-teal-700' : 'text-red-700'}`}>
-                          {allPaid ? 'Semua Lunas' : `${b.belum} belum`}
+                          {allPaid
+                            ? isEn
+                              ? 'All Paid'
+                              : 'Semua Lunas'
+                            : isEn
+                              ? `${b.belum} unpaid`
+                              : `${b.belum} belum`}
                         </span>
                         <ChevronRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-teal-700" />
                       </div>
@@ -1467,26 +1544,28 @@ export default function App() {
               </div>
             </section>
 
-            {/* Clean Cash Audit & Ledger Summary Grid */}
+            {/* Clean Cash Audit & Ledger Summary Grid (5-Row Fixed Height + Scroll) */}
             <div className="grid gap-5 lg:grid-cols-12 items-start">
               <section className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                 <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-5">
                   <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
-                    Mutasi Kas Terbaru
+                    {isEn ? 'Latest Cash Ledger' : 'Mutasi Kas Terbaru'}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setCashBreakdown({ open: true, mode: 'saldo' })}
                     className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    Audit Saldo →
+                    {isEn ? 'Balance Audit →' : 'Audit Saldo →'}
                   </button>
                 </div>
 
                 {appState.transactions.length === 0 ? (
                   <div className="h-[340px] px-4 py-6 text-center flex flex-col items-center justify-center gap-3">
                     <p className="text-sm text-slate-500">
-                      Belum ada catatan uang kas masuk maupun kas keluar.
+                      {isEn
+                        ? 'No cash inflow or outflow transactions recorded yet.'
+                        : 'Belum ada catatan uang kas masuk maupun kas keluar.'}
                     </p>
                     {appState.isPengurus && (
                       <button
@@ -1497,7 +1576,7 @@ export default function App() {
                         }}
                         className="min-h-[42px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
                       >
-                        Catat Saldo Awal / Kas Masuk
+                        {isEn ? 'Record Opening Balance / Inflow' : 'Catat Saldo Awal / Kas Masuk'}
                       </button>
                     )}
                   </div>
@@ -1520,8 +1599,8 @@ export default function App() {
                               {tx.description}
                             </div>
                             <div className="mt-0.5 text-xs text-slate-500 truncate">
-                              <span className="font-mono-tabular">{formatDateId(tx.date)}</span> ·{' '}
-                              {tx.category} · {tx.counterparty}
+                              <span className="font-mono-tabular">{formatDateId(tx.date, lang)}</span> ·{' '}
+                              {translateCategory(tx.category, lang)} · {tx.counterparty}
                             </div>
                           </div>
                           <div
@@ -1546,9 +1625,11 @@ export default function App() {
                       className="text-left cursor-pointer group"
                     >
                       <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 group-hover:text-teal-700">
-                        Sumber Kas Masuk
+                        {isEn ? 'Cash Inflow Sources' : 'Sumber Kas Masuk'}
                       </h2>
-                      <p className="text-xs text-slate-500">{formatPeriodLabel(selectedPeriod)}</p>
+                      <p className="text-xs text-slate-500">
+                        {formatPeriodLabel(selectedPeriod, lang)}
+                      </p>
                     </button>
                     <button
                       type="button"
@@ -1561,7 +1642,9 @@ export default function App() {
 
                   {incomeBreakdown.length === 0 ? (
                     <div className="h-[240px] px-4 py-6 flex items-center justify-center text-center text-xs text-slate-500">
-                      Belum ada pemasukan kas pada periode ini.
+                      {isEn
+                        ? 'No cash inflow recorded in this period.'
+                        : 'Belum ada pemasukan kas pada periode ini.'}
                     </div>
                   ) : (
                     <div className="h-[240px] overflow-y-auto divide-y divide-slate-100">
@@ -1580,7 +1663,9 @@ export default function App() {
                           }}
                           className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
                         >
-                          <span className="text-slate-700 font-medium truncate">{cat}</span>
+                          <span className="text-slate-700 font-medium truncate">
+                            {translateCategory(cat, lang)}
+                          </span>
                           <span className="font-mono-tabular font-semibold text-teal-700 whitespace-nowrap shrink-0">
                             {formatRupiah(total)}
                           </span>
@@ -1598,9 +1683,11 @@ export default function App() {
                       className="text-left cursor-pointer group"
                     >
                       <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 group-hover:text-red-700">
-                        Rincian Kas Keluar
+                        {isEn ? 'Cash Outflow Breakdown' : 'Rincian Kas Keluar'}
                       </h2>
-                      <p className="text-xs text-slate-500">{formatPeriodLabel(selectedPeriod)}</p>
+                      <p className="text-xs text-slate-500">
+                        {formatPeriodLabel(selectedPeriod, lang)}
+                      </p>
                     </button>
                     <button
                       type="button"
@@ -1613,7 +1700,9 @@ export default function App() {
 
                   {expenseBreakdown.length === 0 ? (
                     <div className="h-[240px] px-4 py-6 flex items-center justify-center text-center text-xs text-slate-500">
-                      Belum ada pengeluaran kas pada periode ini.
+                      {isEn
+                        ? 'No cash outflow recorded in this period.'
+                        : 'Belum ada pengeluaran kas pada periode ini.'}
                     </div>
                   ) : (
                     <div className="h-[240px] overflow-y-auto divide-y divide-slate-100">
@@ -1632,7 +1721,9 @@ export default function App() {
                           }}
                           className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 sm:px-5 text-left text-sm transition-colors hover:bg-slate-50 cursor-pointer"
                         >
-                          <span className="text-slate-700 font-medium truncate">{cat}</span>
+                          <span className="text-slate-700 font-medium truncate">
+                            {translateCategory(cat, lang)}
+                          </span>
                           <span className="font-mono-tabular font-semibold text-red-700 whitespace-nowrap shrink-0">
                             {formatRupiah(total)}
                           </span>
@@ -1653,7 +1744,7 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
-                    Iuran Warga — {formatPeriodLabel(selectedPeriod)}
+                    {isEn ? 'Resident Dues' : 'Iuran Warga'} — {formatPeriodLabel(selectedPeriod, lang)}
                   </h2>
                 </div>
 
@@ -1668,7 +1759,7 @@ export default function App() {
                           : 'text-slate-600'
                       }`}
                     >
-                      Bulanan
+                      {isEn ? 'Monthly' : 'Bulanan'}
                     </button>
                     <button
                       type="button"
@@ -1679,7 +1770,7 @@ export default function App() {
                           : 'text-slate-600'
                       }`}
                     >
-                      Matriks {selectedYear}
+                      {isEn ? `Matrix ${selectedYear}` : `Matriks ${selectedYear}`}
                     </button>
                   </div>
 
@@ -1717,7 +1808,7 @@ export default function App() {
                           : 'text-slate-600'
                       }`}
                     >
-                      Belum ({unpaidResidentsForPeriod.length})
+                      {isEn ? 'Unpaid' : 'Belum'} ({unpaidResidentsForPeriod.length})
                     </button>
                     <button
                       type="button"
@@ -1728,7 +1819,7 @@ export default function App() {
                           : 'text-slate-600'
                       }`}
                     >
-                      Lunas ({paidResidentsForPeriod.length})
+                      {isEn ? 'Paid' : 'Lunas'} ({paidResidentsForPeriod.length})
                     </button>
                     <button
                       type="button"
@@ -1739,7 +1830,7 @@ export default function App() {
                           : 'text-slate-600'
                       }`}
                     >
-                      Semua ({activeResidents.length})
+                      {isEn ? 'All' : 'Semua'} ({activeResidents.length})
                     </button>
                   </div>
                 )}
@@ -1747,13 +1838,13 @@ export default function App() {
                 <select
                   value={selectedBlock}
                   onChange={(e) => setSelectedBlock(e.target.value)}
-                  aria-label="Filter Blok"
+                  aria-label={isEn ? 'Filter Block' : 'Filter Blok'}
                   className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
-                  <option value="SEMUA">Semua Blok</option>
+                  <option value="SEMUA">{isEn ? 'All Blocks' : 'Semua Blok'}</option>
                   {blocks.map((b) => (
                     <option key={b} value={b}>
-                      Blok {b}
+                      {isEn ? `Block ${b}` : `Blok ${b}`}
                     </option>
                   ))}
                 </select>
@@ -1764,7 +1855,9 @@ export default function App() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari nama atau blok (mis. A-01)..."
+                    placeholder={
+                      isEn ? 'Search name or unit (e.g. A-01)...' : 'Cari nama atau blok (mis. A-01)...'
+                    }
                     className="min-h-[40px] w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
                   />
                 </div>
@@ -1774,7 +1867,9 @@ export default function App() {
             {duesViewMode === 'bulanan' ? (
               filteredDuesResidents.length === 0 ? (
                 <div className="p-10 text-center text-sm text-slate-500">
-                  Tidak ada data warga yang cocok dengan filter ini.
+                  {isEn
+                    ? 'No resident records match this filter.'
+                    : 'Tidak ada data warga yang cocok dengan filter ini.'}
                 </div>
               ) : (
                 <>
@@ -1804,26 +1899,32 @@ export default function App() {
                               </button>
                               {r.namaPengontrak && (
                                 <div className="mt-1 text-xs text-amber-700">
-                                  Pengontrak: {r.namaPengontrak}
+                                  {isEn ? 'Tenant' : 'Pengontrak'}: {r.namaPengontrak}
                                 </div>
                               )}
-                              <div className="mt-1 text-xs text-slate-500">{r.statusRumah}</div>
+                              <div className="mt-1 text-xs text-slate-500">
+                                {translateHouseStatus(r.statusRumah, lang)}
+                              </div>
                             </div>
 
                             {payment ? (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 shrink-0">
                                 <CheckCircle2 className="h-4 w-4" />
-                                <span>Lunas</span>
+                                <span>{isEn ? 'Paid' : 'Lunas'}</span>
                               </span>
                             ) : arrears?.isOverdueMoreThanOneMonth ? (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 shrink-0">
                                 <AlertTriangle className="h-4 w-4" />
-                                <span>Nunggak {arrears.unpaidMonths.length} Bln</span>
+                                <span>
+                                  {isEn
+                                    ? `Overdue ${arrears.unpaidMonths.length} Mo`
+                                    : `Nunggak ${arrears.unpaidMonths.length} Bln`}
+                                </span>
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 shrink-0">
                                 <AlertCircle className="h-4 w-4" />
-                                <span>Belum Bayar</span>
+                                <span>{isEn ? 'Unpaid' : 'Belum Bayar'}</span>
                               </span>
                             )}
                           </div>
@@ -1831,7 +1932,8 @@ export default function App() {
                           {payment && (
                             <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
                               <span className="font-mono-tabular text-slate-600">
-                                {formatDateId(payment.paidAt)} · {payment.method}
+                                {formatDateId(payment.paidAt, lang)} ·{' '}
+                                {translatePaymentMethod(payment.method, lang)}
                               </span>
                               <span className="font-mono-tabular font-bold text-teal-800">
                                 {formatRupiah(payment.amount)}
@@ -1847,7 +1949,7 @@ export default function App() {
                                 className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
                               >
                                 <Receipt className="h-4 w-4 text-teal-700" />
-                                <span>Bukti Bayar</span>
+                                <span>{isEn ? 'Receipt' : 'Bukti Bayar'}</span>
                               </button>
                             ) : (
                               <button
@@ -1856,18 +1958,18 @@ export default function App() {
                                 className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
                               >
                                 <Receipt className="h-4 w-4 text-slate-600" />
-                                <span>Tagih / Billing</span>
+                                <span>{isEn ? 'Invoice' : 'Tagih / Billing'}</span>
                               </button>
                             )}
 
-                            {appState.isPengurus && (
-                              payment ? (
+                            {appState.isPengurus &&
+                              (payment ? (
                                 <button
                                   type="button"
                                   onClick={() => handleUnpayDues(r)}
                                   className="min-h-[44px] rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 cursor-pointer"
                                 >
-                                  Batalkan
+                                  {isEn ? 'Cancel' : 'Batalkan'}
                                 </button>
                               ) : (
                                 <button
@@ -1878,16 +1980,15 @@ export default function App() {
                                   }}
                                   className="flex-1 min-h-[44px] rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
                                 >
-                                  Bayar Iuran
+                                  {isEn ? 'Pay Dues' : 'Bayar Iuran'}
                                 </button>
-                              )
-                            )}
+                              ))}
 
                             {appState.isPengurus && contactPhone && (
                               <button
                                 type="button"
                                 onClick={() => handleCopyPhone(contactPhone, r.id)}
-                                aria-label={`Salin nomor HP ${r.id}`}
+                                aria-label={isEn ? `Copy phone ${r.id}` : `Salin nomor HP ${r.id}`}
                                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 cursor-pointer"
                               >
                                 <Copy className="h-4 w-4" />
@@ -1905,13 +2006,19 @@ export default function App() {
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
                           <th className="px-4 py-3">Unit</th>
-                          <th className="px-4 py-3">Pemilik & Penghuni</th>
-                          <th className="px-4 py-3">Hunian</th>
+                          <th className="px-4 py-3">
+                            {isEn ? 'Owner & Occupant' : 'Pemilik & Penghuni'}
+                          </th>
+                          <th className="px-4 py-3">{isEn ? 'Occupancy' : 'Hunian'}</th>
                           <th className="px-4 py-3">Status</th>
-                          <th className="px-4 py-3 text-right">Nominal</th>
-                          <th className="px-4 py-3">Tgl Bayar</th>
-                          {appState.isPengurus && <th className="px-4 py-3">Kontak</th>}
-                          <th className="px-4 py-3 text-right">Aksi & Billing</th>
+                          <th className="px-4 py-3 text-right">{isEn ? 'Amount' : 'Nominal'}</th>
+                          <th className="px-4 py-3">{isEn ? 'Paid Date' : 'Tgl Bayar'}</th>
+                          {appState.isPengurus && (
+                            <th className="px-4 py-3">{isEn ? 'Contact' : 'Kontak'}</th>
+                          )}
+                          <th className="px-4 py-3 text-right">
+                            {isEn ? 'Action & Billing' : 'Aksi & Billing'}
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1936,32 +2043,36 @@ export default function App() {
                                 </button>
                                 {r.namaPengontrak ? (
                                   <div className="text-xs text-amber-700">
-                                    Pengontrak: {r.namaPengontrak}
+                                    {isEn ? 'Tenant' : 'Pengontrak'}: {r.namaPengontrak}
                                   </div>
                                 ) : r.namaPasangan ? (
                                   <div className="text-xs text-slate-500">
-                                    Pasangan: {r.namaPasangan}
+                                    {isEn ? 'Spouse' : 'Pasangan'}: {r.namaPasangan}
                                   </div>
                                 ) : null}
                               </td>
                               <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                                {r.statusRumah}
+                                {translateHouseStatus(r.statusRumah, lang)}
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap">
                                 {payment ? (
                                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700">
                                     <CheckCircle2 className="h-4 w-4" />
-                                    <span>Lunas</span>
+                                    <span>{isEn ? 'Paid' : 'Lunas'}</span>
                                   </span>
                                 ) : arrears?.isOverdueMoreThanOneMonth ? (
                                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
                                     <AlertTriangle className="h-4 w-4" />
-                                    <span>Nunggak {arrears.unpaidMonths.length} Bln</span>
+                                    <span>
+                                      {isEn
+                                        ? `Overdue ${arrears.unpaidMonths.length} Mo`
+                                        : `Nunggak ${arrears.unpaidMonths.length} Bln`}
+                                    </span>
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
                                     <AlertCircle className="h-4 w-4" />
-                                    <span>Belum Bayar</span>
+                                    <span>{isEn ? 'Unpaid' : 'Belum Bayar'}</span>
                                   </span>
                                 )}
                               </td>
@@ -1969,7 +2080,9 @@ export default function App() {
                                 {payment ? formatRupiah(payment.amount) : '-'}
                               </td>
                               <td className="px-4 py-3 font-mono-tabular text-xs text-slate-600 whitespace-nowrap">
-                                {payment ? `${formatDateId(payment.paidAt)} · ${payment.method}` : '-'}
+                                {payment
+                                  ? `${formatDateId(payment.paidAt, lang)} · ${translatePaymentMethod(payment.method, lang)}`
+                                  : '-'}
                               </td>
                               {appState.isPengurus && (
                                 <td className="px-4 py-3 whitespace-nowrap">
@@ -1978,7 +2091,7 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleCopyPhone(contactPhone, r.id)}
                                       className="inline-flex items-center gap-1 text-xs font-mono-tabular text-slate-600 hover:text-teal-700 cursor-pointer"
-                                      title="Salin nomor HP"
+                                      title={isEn ? 'Copy phone number' : 'Salin nomor HP'}
                                     >
                                       <Copy className="h-3 w-3" />
                                       <span>{contactPhone}</span>
@@ -1996,7 +2109,7 @@ export default function App() {
                                       onClick={() => openReceiptForPayment(r, payment)}
                                       className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                                     >
-                                      Bukti Bayar
+                                      {isEn ? 'Receipt' : 'Bukti Bayar'}
                                     </button>
                                   ) : (
                                     <button
@@ -2004,7 +2117,7 @@ export default function App() {
                                       onClick={() => openInvoiceForResident(r)}
                                       className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                                     >
-                                      Billing
+                                      {isEn ? 'Invoice' : 'Billing'}
                                     </button>
                                   )}
 
@@ -2015,7 +2128,7 @@ export default function App() {
                                         onClick={() => handleUnpayDues(r)}
                                         className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
                                       >
-                                        Batalkan
+                                        {isEn ? 'Cancel' : 'Batalkan'}
                                       </button>
                                     ) : (
                                       <button
@@ -2026,7 +2139,7 @@ export default function App() {
                                         }}
                                         className="rounded-md bg-teal-700 px-3 py-1 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
                                       >
-                                        Bayar Iuran
+                                        {isEn ? 'Pay Dues' : 'Bayar Iuran'}
                                       </button>
                                     ))}
                                 </div>
@@ -2046,10 +2159,10 @@ export default function App() {
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/70 font-semibold text-slate-600">
                       <th className="sticky left-0 bg-slate-50 px-4 py-3">Unit</th>
-                      <th className="px-3 py-3 min-w-[160px]">Warga</th>
+                      <th className="px-3 py-3 min-w-[160px]">{isEn ? 'Resident' : 'Warga'}</th>
                       {Array.from({ length: 12 }, (_, i) => (
                         <th key={i} className="px-2 py-3 text-center">
-                          {getShortMonthLabel(i + 1)}
+                          {getShortMonthLabel(i + 1, lang)}
                         </th>
                       ))}
                     </tr>
@@ -2084,16 +2197,26 @@ export default function App() {
                                 {paid ? (
                                   <span
                                     className="inline-flex items-center justify-center font-semibold text-teal-700"
-                                    title={`Lunas ${p}`}
+                                    title={`${isEn ? 'Paid' : 'Lunas'} ${p}`}
                                   >
                                     ✓
                                   </span>
                                 ) : p < BILLING_START_PERIOD ? (
-                                  <span className="text-slate-200" title={`Sebelum periode billing (${p})`}>
+                                  <span
+                                    className="text-slate-200"
+                                    title={
+                                      isEn
+                                        ? `Before billing period (${p})`
+                                        : `Sebelum periode billing (${p})`
+                                    }
+                                  >
                                     ·
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400" title={`Belum ${p}`}>
+                                  <span
+                                    className="text-slate-400"
+                                    title={`${isEn ? 'Unpaid' : 'Belum'} ${p}`}
+                                  >
                                     —
                                   </span>
                                 )}
@@ -2116,21 +2239,25 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
-                    {activeTab === 'masuk' ? 'Buku Uang Kas Masuk' : 'Buku Uang Kas Keluar'}
+                    {activeTab === 'masuk'
+                      ? isEn
+                        ? 'Cash Inflow Ledger'
+                        : 'Buku Uang Kas Masuk'
+                      : isEn
+                        ? 'Cash Outflow Ledger'
+                        : 'Buku Uang Kas Keluar'}
                   </h2>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {appState.isPengurus && (
-                    <button
-                      type="button"
-                      onClick={() => setCatManager({ open: true, type: activeTab })}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                    >
-                      <Settings2 className="h-3.5 w-3.5" />
-                      <span>Kelola Kategori</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCatManager({ open: true, type: activeTab })}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Manage Categories' : 'Kelola Kategori'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleExportTransactionsCsv(activeTab)}
@@ -2139,23 +2266,29 @@ export default function App() {
                     <Download className="h-3.5 w-3.5" />
                     <span>CSV</span>
                   </button>
-                  {appState.isPengurus && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTxModalType(activeTab);
-                        setTxModalOpen(true);
-                      }}
-                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer ${
-                        activeTab === 'masuk'
-                          ? 'bg-teal-700 hover:bg-teal-800'
-                          : 'bg-red-600 hover:bg-red-700'
-                      }`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>{activeTab === 'masuk' ? 'Tambah Kas Masuk' : 'Tambah Kas Keluar'}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTxModalType(activeTab);
+                      setTxModalOpen(true);
+                    }}
+                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer ${
+                      activeTab === 'masuk'
+                        ? 'bg-teal-700 hover:bg-teal-800'
+                        : 'bg-red-600 hover:bg-red-700'
+                    }`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      {activeTab === 'masuk'
+                        ? isEn
+                          ? 'Add Cash Inflow'
+                          : 'Tambah Kas Masuk'
+                        : isEn
+                          ? 'Add Cash Outflow'
+                          : 'Tambah Kas Keluar'}
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -2170,7 +2303,7 @@ export default function App() {
                         : 'text-slate-600'
                     }`}
                   >
-                    {formatPeriodLabel(selectedPeriod)}
+                    {formatPeriodLabel(selectedPeriod, lang)}
                   </button>
                   <button
                     type="button"
@@ -2181,7 +2314,7 @@ export default function App() {
                         : 'text-slate-600'
                     }`}
                   >
-                    Semua Waktu
+                    {isEn ? 'All Time' : 'Semua Waktu'}
                   </button>
                 </div>
 
@@ -2190,10 +2323,10 @@ export default function App() {
                   onChange={(e) => setTxCategoryFilter(e.target.value)}
                   className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
-                  <option value="SEMUA">Semua Kategori</option>
+                  <option value="SEMUA">{isEn ? 'All Categories' : 'Semua Kategori'}</option>
                   {availableTxCategories.map((cat) => (
                     <option key={cat} value={cat}>
-                      {cat}
+                      {translateCategory(cat, lang)}
                     </option>
                   ))}
                 </select>
@@ -2204,7 +2337,11 @@ export default function App() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari keterangan, sumber, atau penerima..."
+                    placeholder={
+                      isEn
+                        ? 'Search description, source, or recipient...'
+                        : 'Cari keterangan, sumber, atau penerima...'
+                    }
                     className="min-h-[40px] w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
                   />
                 </div>
@@ -2214,8 +2351,9 @@ export default function App() {
             {filteredTransactions.length === 0 ? (
               <div className="p-10 text-center space-y-3">
                 <p className="text-sm text-slate-500">
-                  Belum ada catatan {activeTab === 'masuk' ? 'uang kas masuk' : 'uang kas keluar'}{' '}
-                  untuk filter yang dipilih.
+                  {isEn
+                    ? `No ${activeTab === 'masuk' ? 'cash inflow' : 'cash outflow'} records match this filter.`
+                    : `Belum ada catatan ${activeTab === 'masuk' ? 'uang kas masuk' : 'uang kas keluar'} untuk filter yang dipilih.`}
                 </p>
                 {appState.isPengurus && (
                   <button
@@ -2226,7 +2364,13 @@ export default function App() {
                     }}
                     className="min-h-[44px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                   >
-                    {activeTab === 'masuk' ? 'Catat Kas Masuk Pertama' : 'Catat Kas Keluar Pertama'}
+                    {activeTab === 'masuk'
+                      ? isEn
+                        ? 'Record First Cash Inflow'
+                        : 'Catat Kas Masuk Pertama'
+                      : isEn
+                        ? 'Record First Cash Outflow'
+                        : 'Catat Kas Keluar Pertama'}
                   </button>
                 )}
               </div>
@@ -2237,11 +2381,13 @@ export default function App() {
                   {filteredTransactions.map((tx) => (
                     <div key={tx.id} className="p-4 flex items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
-                        <div className="text-xs font-semibold text-slate-900">{tx.category}</div>
+                        <div className="text-xs font-semibold text-slate-900">
+                          {translateCategory(tx.category, lang)}
+                        </div>
                         <div className="text-sm font-medium text-slate-800">{tx.description}</div>
                         <div className="text-xs text-slate-500">
-                          <span className="font-mono-tabular">{formatDateId(tx.date)}</span> ·{' '}
-                          {tx.counterparty} · {tx.method}
+                          <span className="font-mono-tabular">{formatDateId(tx.date, lang)}</span> ·{' '}
+                          {tx.counterparty} · {translatePaymentMethod(tx.method, lang)}
                         </div>
                       </div>
                       <div className="flex flex-col items-end gap-2 shrink-0">
@@ -2256,7 +2402,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleDeleteTransaction(tx)}
-                            aria-label={`Hapus ${tx.description}`}
+                            aria-label={isEn ? `Delete ${tx.description}` : `Hapus ${tx.description}`}
                             className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -2272,32 +2418,40 @@ export default function App() {
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
-                        <th className="px-4 py-3">Tanggal</th>
-                        <th className="px-4 py-3">Kategori</th>
+                        <th className="px-4 py-3">{isEn ? 'Date' : 'Tanggal'}</th>
+                        <th className="px-4 py-3">{isEn ? 'Category' : 'Kategori'}</th>
                         <th className="px-4 py-3">
-                          {activeTab === 'masuk' ? 'Sumber / Unit' : 'Penerima / Vendor'}
+                          {activeTab === 'masuk'
+                            ? isEn
+                              ? 'Source / Unit'
+                              : 'Sumber / Unit'
+                            : isEn
+                              ? 'Recipient / Vendor'
+                              : 'Penerima / Vendor'}
                         </th>
-                        <th className="px-4 py-3">Keterangan</th>
-                        <th className="px-4 py-3">Metode</th>
-                        <th className="px-4 py-3 text-right">Nominal</th>
-                        {appState.isPengurus && <th className="px-4 py-3 text-right">Hapus</th>}
+                        <th className="px-4 py-3">{isEn ? 'Description' : 'Keterangan'}</th>
+                        <th className="px-4 py-3">{isEn ? 'Method' : 'Metode'}</th>
+                        <th className="px-4 py-3 text-right">{isEn ? 'Amount' : 'Nominal'}</th>
+                        {appState.isPengurus && (
+                          <th className="px-4 py-3 text-right">{isEn ? 'Delete' : 'Hapus'}</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredTransactions.map((tx) => (
                         <tr key={tx.id} className="hover:bg-slate-50/80">
                           <td className="px-4 py-3 font-mono-tabular text-xs text-slate-700 whitespace-nowrap">
-                            {formatDateId(tx.date)}
+                            {formatDateId(tx.date, lang)}
                           </td>
                           <td className="px-4 py-3 text-xs font-medium text-slate-800 whitespace-nowrap">
-                            {tx.category}
+                            {translateCategory(tx.category, lang)}
                           </td>
                           <td className="px-4 py-3 text-xs font-medium text-slate-900">
                             {tx.counterparty}
                           </td>
                           <td className="px-4 py-3 text-xs text-slate-600">{tx.description}</td>
                           <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                            {tx.method}
+                            {translatePaymentMethod(tx.method, lang)}
                           </td>
                           <td
                             className={`px-4 py-3 text-right font-mono-tabular text-xs font-bold whitespace-nowrap ${
@@ -2311,7 +2465,9 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteTransaction(tx)}
-                                aria-label={`Hapus ${tx.description}`}
+                                aria-label={
+                                  isEn ? `Delete ${tx.description}` : `Hapus ${tx.description}`
+                                }
                                 className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
                               >
                                 <Trash2 className="h-4 w-4" />
@@ -2325,7 +2481,9 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-5 text-xs font-semibold text-slate-700 rounded-b-2xl">
-                  <span>{filteredTransactions.length} catatan</span>
+                  <span>
+                    {filteredTransactions.length} {isEn ? 'records' : 'catatan'}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setCashBreakdown({ open: true, mode: activeTab })}
@@ -2350,7 +2508,9 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
-                    Data Warga ({appState.residents.length} Rumah)
+                    {isEn
+                      ? `Residents Directory (${appState.residents.length} Units)`
+                      : `Data Warga (${appState.residents.length} Rumah)`}
                   </h2>
                 </div>
 
@@ -2363,18 +2523,16 @@ export default function App() {
                     <Download className="h-3.5 w-3.5" />
                     <span>CSV</span>
                   </button>
-                  {appState.isPengurus && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setResidentModal({ open: true, mode: 'create', resident: null })
-                      }
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Tambah Warga</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setResidentModal({ open: true, mode: 'create', resident: null })
+                    }
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Add Resident' : 'Tambah Warga'}</span>
+                  </button>
                 </div>
               </div>
 
@@ -2384,10 +2542,10 @@ export default function App() {
                   onChange={(e) => setSelectedBlock(e.target.value)}
                   className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
-                  <option value="SEMUA">Semua Blok</option>
+                  <option value="SEMUA">{isEn ? 'All Blocks' : 'Semua Blok'}</option>
                   {blocks.map((b) => (
                     <option key={b} value={b}>
-                      Blok {b}
+                      {isEn ? `Block ${b}` : `Blok ${b}`}
                     </option>
                   ))}
                 </select>
@@ -2398,7 +2556,11 @@ export default function App() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari nama pemilik, pasangan, pengontrak, atau blok..."
+                    placeholder={
+                      isEn
+                        ? 'Search owner, spouse, tenant, or block...'
+                        : 'Cari nama pemilik, pasangan, pengontrak, atau blok...'
+                    }
                     className="min-h-[40px] w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
                   />
                 </div>
@@ -2419,8 +2581,10 @@ export default function App() {
                       </span>
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      {r.statusRumah}
-                      {r.namaPengontrak ? ` · Pengontrak: ${r.namaPengontrak}` : ''}
+                      {translateHouseStatus(r.statusRumah, lang)}
+                      {r.namaPengontrak
+                        ? ` · ${isEn ? 'Tenant' : 'Pengontrak'}: ${r.namaPengontrak}`
+                        : ''}
                     </div>
                   </div>
                   <button
@@ -2434,7 +2598,7 @@ export default function App() {
                     }
                     className="min-h-[40px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-teal-700 shrink-0 cursor-pointer"
                   >
-                    {appState.isPengurus ? 'Edit' : 'Detail'}
+                    {appState.isPengurus ? 'Edit' : isEn ? 'Details' : 'Detail'}
                   </button>
                 </div>
               ))}
@@ -2447,12 +2611,14 @@ export default function App() {
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
                     <th className="px-4 py-3">No</th>
                     <th className="px-4 py-3">Unit</th>
-                    <th className="px-4 py-3">Nama Pemilik / Konsumen</th>
-                    <th className="px-4 py-3">Pasangan</th>
-                    <th className="px-4 py-3">Status Rumah</th>
-                    <th className="px-4 py-3">Pengontrak</th>
-                    {appState.isPengurus && <th className="px-4 py-3">No. HP</th>}
-                    <th className="px-4 py-3 text-right">Detail</th>
+                    <th className="px-4 py-3">{isEn ? 'Owner Name' : 'Nama Pemilik / Konsumen'}</th>
+                    <th className="px-4 py-3">{isEn ? 'Spouse' : 'Pasangan'}</th>
+                    <th className="px-4 py-3">{isEn ? 'Occupancy' : 'Status Rumah'}</th>
+                    <th className="px-4 py-3">{isEn ? 'Tenant' : 'Pengontrak'}</th>
+                    {appState.isPengurus && (
+                      <th className="px-4 py-3">{isEn ? 'Phone' : 'No. HP'}</th>
+                    )}
+                    <th className="px-4 py-3 text-right">{isEn ? 'Details' : 'Detail'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2465,7 +2631,7 @@ export default function App() {
                       <td className="px-4 py-3 font-medium text-slate-900">{r.namaKonsumen}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{r.namaPasangan || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-700 whitespace-nowrap">
-                        {r.statusRumah}
+                        {translateHouseStatus(r.statusRumah, lang)}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-700">
                         {r.namaPengontrak || '-'}
@@ -2487,7 +2653,13 @@ export default function App() {
                           }
                           className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
                         >
-                          {appState.isPengurus ? 'Edit / Kartu' : 'Kartu Iuran'}
+                          {appState.isPengurus
+                            ? isEn
+                              ? 'Edit / Card'
+                              : 'Edit / Kartu'
+                            : isEn
+                              ? 'Dues Card'
+                              : 'Kartu Iuran'}
                         </button>
                       </td>
                     </tr>
@@ -2504,7 +2676,9 @@ export default function App() {
             <div className="flex flex-col gap-3.5 border-b border-slate-200 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
-                  Histori Perubahan Data ({filteredAuditLogs.length})
+                  {isEn
+                    ? `Change History (${filteredAuditLogs.length})`
+                    : `Histori Perubahan Data (${filteredAuditLogs.length})`}
                 </h2>
 
                 <button
@@ -2521,16 +2695,16 @@ export default function App() {
                 <select
                   value={historyEntityFilter}
                   onChange={(e) => setHistoryEntityFilter(e.target.value as 'SEMUA' | AuditEntity)}
-                  aria-label="Filter Menu Histori"
+                  aria-label={isEn ? 'Filter History Section' : 'Filter Menu Histori'}
                   className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
-                  <option value="SEMUA">Semua Data</option>
-                  <option value="iuran">Iuran Warga</option>
-                  <option value="kas_masuk">Kas Masuk</option>
-                  <option value="kas_keluar">Kas Keluar</option>
-                  <option value="warga">Data Warga</option>
-                  <option value="pengaturan">Pengaturan</option>
-                  <option value="spreadsheet">Spreadsheet</option>
+                  <option value="SEMUA">{isEn ? 'All Records' : 'Semua Data'}</option>
+                  <option value="iuran">{getAuditEntityLabel('iuran', lang)}</option>
+                  <option value="kas_masuk">{getAuditEntityLabel('kas_masuk', lang)}</option>
+                  <option value="kas_keluar">{getAuditEntityLabel('kas_keluar', lang)}</option>
+                  <option value="warga">{getAuditEntityLabel('warga', lang)}</option>
+                  <option value="pengaturan">{getAuditEntityLabel('pengaturan', lang)}</option>
+                  <option value="spreadsheet">{getAuditEntityLabel('spreadsheet', lang)}</option>
                 </select>
 
                 <div className="relative flex-1 min-w-[180px]">
@@ -2539,7 +2713,11 @@ export default function App() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari admin, unit, atau ringkasan perubahan..."
+                    placeholder={
+                      isEn
+                        ? 'Search admin, unit, or change summary...'
+                        : 'Cari admin, unit, atau ringkasan perubahan...'
+                    }
                     className="min-h-[40px] w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
                   />
                 </div>
@@ -2548,7 +2726,7 @@ export default function App() {
 
             {filteredAuditLogs.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-500">
-                Belum ada catatan histori perubahan data.
+                {isEn ? 'No change history recorded yet.' : 'Belum ada catatan histori perubahan data.'}
               </div>
             ) : (
               <>
@@ -2558,10 +2736,11 @@ export default function App() {
                     <div key={log.id} className="p-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-teal-800">
-                          {AUDIT_ENTITY_LABELS[log.entity]} · {log.action.toUpperCase()}
+                          {getAuditEntityLabel(log.entity, lang)} ·{' '}
+                          {getAuditActionLabel(log.action, lang).toUpperCase()}
                         </span>
                         <span className="font-mono-tabular text-slate-500">
-                          {formatTimestampId(log.timestamp)}
+                          {formatTimestampId(log.timestamp, lang)}
                         </span>
                       </div>
                       <div className="text-sm font-medium text-slate-900">{log.summary}</div>
@@ -2579,28 +2758,32 @@ export default function App() {
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
-                        <th className="px-4 py-3">Waktu</th>
+                        <th className="px-4 py-3">{isEn ? 'Time' : 'Waktu'}</th>
                         <th className="px-4 py-3">Admin</th>
-                        <th className="px-4 py-3">Data / Aksi</th>
+                        <th className="px-4 py-3">{isEn ? 'Section / Action' : 'Data / Aksi'}</th>
                         <th className="px-4 py-3">Target</th>
-                        <th className="px-4 py-3">Ringkasan Perubahan</th>
-                        <th className="px-4 py-3">Detail</th>
+                        <th className="px-4 py-3">
+                          {isEn ? 'Change Summary' : 'Ringkasan Perubahan'}
+                        </th>
+                        <th className="px-4 py-3">{isEn ? 'Details' : 'Detail'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredAuditLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-slate-50/80">
                           <td className="px-4 py-3 font-mono-tabular text-xs text-slate-600 whitespace-nowrap">
-                            {formatTimestampId(log.timestamp)}
+                            {formatTimestampId(log.timestamp, lang)}
                           </td>
                           <td className="px-4 py-3 text-xs font-medium text-slate-800 whitespace-nowrap">
                             {log.actorEmail}
                           </td>
                           <td className="px-4 py-3 text-xs whitespace-nowrap">
                             <span className="font-semibold text-slate-900">
-                              {AUDIT_ENTITY_LABELS[log.entity]}
+                              {getAuditEntityLabel(log.entity, lang)}
                             </span>{' '}
-                            <span className="text-slate-500">· {log.action}</span>
+                            <span className="text-slate-500">
+                              · {getAuditActionLabel(log.action, lang)}
+                            </span>
                           </td>
                           <td className="px-4 py-3 font-mono-tabular text-xs font-semibold text-slate-700 whitespace-nowrap">
                             {log.targetId || '-'}
@@ -2620,22 +2803,37 @@ export default function App() {
             )}
           </section>
         )}
+
+        {/* TAB 7: PENGATURAN / SETTINGS (Admin Only, separate menu) */}
+        {appState.isPengurus && activeTab === 'pengaturan' && (
+          <SettingsPanel
+            state={appState}
+            googleEmail={googleEmail}
+            allowedEmails={allowedEmails}
+            lang={lang}
+            onSaveSettings={handleSaveSettings}
+            onOpenCategoryManager={(type) => setCatManager({ open: true, type })}
+            onGoogleLogout={handleGoogleLogout}
+          />
+        )}
       </main>
 
       <footer className="mx-auto max-w-[1360px] border-t border-slate-200 px-4 py-5 pb-20 md:pb-6 text-xs text-slate-500 sm:px-6 flex flex-wrap items-center justify-between gap-2">
-        <span>Paguyuban Warga Dinaya Garden City</span>
         <span>
-          {appState.spreadsheet.lastSyncedAt
-            ? `Sinkronisasi: ${formatTimestampId(appState.spreadsheet.lastSyncedAt)}`
-            : `Bendahara: ${appState.settings.treasurerName}`}
+          {isEn
+            ? 'Dinaya Garden City Residents Association'
+            : 'Paguyuban Warga Dinaya Garden City'}
+        </span>
+        <span>
+          {isEn ? 'Treasurer' : 'Bendahara'}: {appState.settings.treasurerName}
         </span>
       </footer>
 
-      {/* Mobile Fixed Bottom Thumb Navigation Bar (visible to Admin with all 6 tabs) */}
+      {/* Mobile Fixed Bottom Thumb Navigation Bar (visible to Admin with all 7 tabs) */}
       {appState.isPengurus && (
         <nav
-          aria-label="Navigasi bawah mobile"
-          className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-6 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+          aria-label={isEn ? 'Mobile bottom navigation' : 'Navigasi bawah mobile'}
+          className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-7 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
           {visibleNavItems.map((item) => {
@@ -2662,26 +2860,18 @@ export default function App() {
         </nav>
       )}
 
-      <OfflineIndicator />
+      <OfflineIndicator lang={lang} />
 
       {/* Modals */}
       <SpreadsheetModal
-        open={sheetModalOpen}
-        onClose={() => setSheetModalOpen(false)}
+        open={loginModalOpen}
+        onClose={() => setLoginModalOpen(false)}
         state={appState}
         googleEmail={googleEmail}
         hasGoogleToken={Boolean(accessToken)}
-        allowedEmails={allowedEmails}
+        lang={lang}
         onGoogleLogin={handleGoogleLogin}
         onGoogleLogout={handleGoogleLogout}
-        onCreateSpreadsheet={handleCreateSpreadsheet}
-        onConnectSpreadsheet={handleConnectSpreadsheet}
-        onSyncFromSheet={handleSyncFromSheet}
-        onPushToSheet={handlePushToSheet}
-        onConnectAppsScript={handleConnectAppsScript}
-        onPullAppsScript={handlePullAppsScript}
-        onPushAppsScript={handlePushAppsScript}
-        onSaveSettings={handleSaveSettings}
       />
 
       <TransactionModal
@@ -2689,6 +2879,7 @@ export default function App() {
         initialType={txModalType}
         kasMasukCategories={appState.settings.kasMasukCategories}
         kasKeluarCategories={appState.settings.kasKeluarCategories}
+        lang={lang}
         onClose={() => setTxModalOpen(false)}
         onOpenCategoryManager={(t) => setCatManager({ open: true, type: t })}
         onSubmit={handleAddTransactionSubmit}
@@ -2699,6 +2890,7 @@ export default function App() {
         initialType={catManager.type}
         kasMasukCategories={appState.settings.kasMasukCategories}
         kasKeluarCategories={appState.settings.kasKeluarCategories}
+        lang={lang}
         onClose={() => setCatManager((prev) => ({ ...prev, open: false }))}
         onSaveCategories={handleSaveCategories}
       />
@@ -2709,6 +2901,7 @@ export default function App() {
         defaultAmount={appState.settings.monthlyDuesAmount}
         initialMonthsCount={duesPayInitialMonths}
         duesPayments={appState.duesPayments}
+        lang={lang}
         onClose={() => setDuesPayTarget(null)}
         onConfirmPay={handlePayDuesSubmit}
       />
@@ -2716,6 +2909,7 @@ export default function App() {
       <DuesDefaultModal
         open={duesDefaultModalOpen}
         currentDefaultAmount={appState.settings.monthlyDuesAmount}
+        lang={lang}
         onClose={() => setDuesDefaultModalOpen(false)}
         onSaveDefaultAmount={handleSaveDefaultDuesAmount}
       />
@@ -2726,6 +2920,7 @@ export default function App() {
         items={arrearsNotifications}
         settings={appState.settings}
         isPengurus={appState.isPengurus}
+        lang={lang}
         onClose={() => setNotificationModalOpen(false)}
         onPayResident={(resident, monthsCount) => {
           setDuesPayInitialMonths(monthsCount);
@@ -2737,6 +2932,7 @@ export default function App() {
       <BillingModal
         open={Boolean(billingModalPayload)}
         payload={billingModalPayload}
+        lang={lang}
         onClose={() => setBillingModalPayload(null)}
       />
 
@@ -2747,6 +2943,7 @@ export default function App() {
         duesPayments={appState.duesPayments}
         year={selectedYear}
         isPengurus={appState.isPengurus}
+        lang={lang}
         onClose={() => setResidentModal({ open: false, mode: 'view', resident: null })}
         onSaveResident={handleSaveResident}
       />
@@ -2758,6 +2955,7 @@ export default function App() {
         selectedPeriod={selectedPeriod}
         transactions={appState.transactions}
         isPengurus={appState.isPengurus}
+        lang={lang}
         onClose={() => setCashBreakdown((prev) => ({ ...prev, open: false }))}
         onNavigateLedger={(tab, category) => {
           if (!appState.isPengurus) return;
@@ -2773,6 +2971,7 @@ export default function App() {
         residents={appState.residents}
         duesPayments={appState.duesPayments}
         isPengurus={appState.isPengurus}
+        lang={lang}
         onClose={() => setSelectedBlockModal(null)}
         onPayDues={(resident) => {
           setDuesPayInitialMonths(arrearsMap.get(resident.id)?.unpaidMonths.length ?? 1);
@@ -2790,6 +2989,7 @@ export default function App() {
 
       <ConfirmDialog
         state={confirmState}
+        lang={lang}
         onClose={() => {
           if (!confirmState?.busy) setConfirmState(null);
         }}

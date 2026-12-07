@@ -1,13 +1,15 @@
 import { Settings2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { getTodayIso, type AppLang } from '../lib/format.ts';
+import { translateCategory } from '../lib/i18n.ts';
 import type { PaymentMethod, TransactionType } from '../types.ts';
-import { getTodayIso } from '../lib/format.ts';
 
 interface TransactionModalProps {
   open: boolean;
   initialType: TransactionType;
   kasMasukCategories: string[];
   kasKeluarCategories: string[];
+  lang: AppLang;
   onClose: () => void;
   onOpenCategoryManager: (type: TransactionType) => void;
   onSubmit: (payload: {
@@ -27,10 +29,12 @@ export function TransactionModal({
   initialType,
   kasMasukCategories,
   kasKeluarCategories,
+  lang,
   onClose,
   onOpenCategoryManager,
   onSubmit,
 }: TransactionModalProps) {
+  const isEn = lang === 'en';
   const [type, setType] = useState<TransactionType>(initialType);
   const [date, setDate] = useState(getTodayIso());
   const [useManualCategory, setUseManualCategory] = useState(false);
@@ -85,7 +89,11 @@ export function TransactionModal({
     const chosenCategory = (useManualCategory ? manualCategory : category).trim();
     const numAmount = Number.parseInt(amount.replace(/[^0-9]/g, ''), 10);
     if (!date || !chosenCategory || !description.trim() || !Number.isFinite(numAmount) || numAmount <= 0) {
-      setError('Mohon lengkapi tanggal, kategori, keterangan, dan nominal yang valid.');
+      setError(
+        isEn
+          ? 'Please complete a valid date, category, description, and amount.'
+          : 'Mohon lengkapi tanggal, kategori, keterangan, dan nominal yang valid.',
+      );
       return;
     }
     onSubmit({
@@ -110,12 +118,12 @@ export function TransactionModal({
       <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-lg overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 pb-4">
           <h2 id="tx-modal-title" className="font-display text-lg font-bold text-slate-900">
-            Catat Transaksi Kas
+            {isEn ? 'Record Cash Transaction' : 'Catat Transaksi Kas'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -133,7 +141,7 @@ export function TransactionModal({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Uang Kas Masuk
+              {isEn ? 'Cash Inflow' : 'Uang Kas Masuk'}
             </button>
             <button
               type="button"
@@ -144,13 +152,15 @@ export function TransactionModal({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Uang Kas Keluar
+              {isEn ? 'Cash Outflow' : 'Uang Kas Keluar'}
             </button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Tanggal</label>
+              <label className="block text-xs font-medium text-slate-700">
+                {isEn ? 'Date' : 'Tanggal'}
+              </label>
               <input
                 type="date"
                 value={date}
@@ -161,28 +171,38 @@ export function TransactionModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Metode</label>
+              <label className="block text-xs font-medium text-slate-700">
+                {isEn ? 'Method' : 'Metode'}
+              </label>
               <select
                 value={method}
                 onChange={(e) => setMethod(e.target.value as PaymentMethod)}
                 className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
               >
-                <option value="Transfer">Transfer Bank / QRIS</option>
-                <option value="Tunai">Tunai / Cash</option>
+                <option value="Transfer">{isEn ? 'Bank Transfer / QRIS' : 'Transfer Bank / QRIS'}</option>
+                <option value="Tunai">{isEn ? 'Cash' : 'Tunai / Cash'}</option>
               </select>
             </div>
           </div>
 
           <div>
             <div className="flex items-center justify-between gap-2">
-              <label className="block text-xs font-medium text-slate-700">Kategori</label>
+              <label className="block text-xs font-medium text-slate-700">
+                {isEn ? 'Category' : 'Kategori'}
+              </label>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setUseManualCategory((v) => !v)}
                   className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
                 >
-                  {useManualCategory ? 'Pilih dari Daftar' : 'Ketik Kategori Manual'}
+                  {useManualCategory
+                    ? isEn
+                      ? 'Choose from List'
+                      : 'Pilih dari Daftar'
+                    : isEn
+                      ? 'Type Custom Category'
+                      : 'Ketik Kategori Manual'}
                 </button>
                 <button
                   type="button"
@@ -193,7 +213,7 @@ export function TransactionModal({
                   className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   <Settings2 className="h-3.5 w-3.5" />
-                  <span>Kelola</span>
+                  <span>{isEn ? 'Manage' : 'Kelola'}</span>
                 </button>
               </div>
             </div>
@@ -204,7 +224,11 @@ export function TransactionModal({
                   type="text"
                   value={manualCategory}
                   onChange={(e) => setManualCategory(e.target.value)}
-                  placeholder="Ketik nama kategori baru (mis. Perbaikan Lampu Taman)"
+                  placeholder={
+                    isEn
+                      ? 'Type new category name (e.g., Park Light Repair)'
+                      : 'Ketik nama kategori baru (mis. Perbaikan Lampu Taman)'
+                  }
                   required
                   className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
                 />
@@ -215,7 +239,11 @@ export function TransactionModal({
                     onChange={(e) => setSaveCategory(e.target.checked)}
                     className="h-4 w-4 rounded border-slate-300 text-teal-700"
                   />
-                  <span>Simpan kategori ini ke daftar pilihan</span>
+                  <span>
+                    {isEn
+                      ? 'Save this category to the dropdown list'
+                      : 'Simpan kategori ini ke daftar pilihan'}
+                  </span>
                 </label>
               </div>
             ) : (
@@ -226,7 +254,7 @@ export function TransactionModal({
               >
                 {categories.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {translateCategory(cat, lang)}
                   </option>
                 ))}
               </select>
@@ -235,7 +263,13 @@ export function TransactionModal({
 
           <div>
             <label className="block text-xs font-medium text-slate-700">
-              {type === 'masuk' ? 'Sumber Dana / Penyetor' : 'Penerima / Vendor'}
+              {type === 'masuk'
+                ? isEn
+                  ? 'Funding Source / Depositor'
+                  : 'Sumber Dana / Penyetor'
+                : isEn
+                  ? 'Recipient / Vendor'
+                  : 'Penerima / Vendor'}
             </label>
             <input
               type="text"
@@ -243,37 +277,49 @@ export function TransactionModal({
               onChange={(e) => setCounterparty(e.target.value)}
               placeholder={
                 type === 'masuk'
-                  ? 'Contoh: Donatur Blok C / Kas Periode Lalu'
-                  : 'Contoh: Petugas Kebersihan / PLN / Pak Satpam'
+                  ? isEn
+                    ? 'Example: Block C Donor / Previous Period Cash'
+                    : 'Contoh: Donatur Blok C / Kas Periode Lalu'
+                  : isEn
+                    ? 'Example: Sanitation Worker / Utility / Security'
+                    : 'Contoh: Petugas Kebersihan / PLN / Pak Satpam'
               }
               className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Nominal (Rp)</label>
+            <label className="block text-xs font-medium text-slate-700">
+              {isEn ? 'Amount (Rp)' : 'Nominal (Rp)'}
+            </label>
             <input
               type="number"
               min={1000}
               step={1000}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              placeholder="Contoh: 250000"
+              placeholder={isEn ? 'Example: 250000' : 'Contoh: 250000'}
               required
               className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Keterangan Rinci</label>
+            <label className="block text-xs font-medium text-slate-700">
+              {isEn ? 'Description' : 'Keterangan Rinci'}
+            </label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={
                 type === 'masuk'
-                  ? 'Contoh: Saldo awal kas paguyuban per Desember 2026'
-                  : 'Contoh: Pembayaran jasa angkut sampah minggu ke-1'
+                  ? isEn
+                    ? 'Example: Opening community cash balance as of December 2026'
+                    : 'Contoh: Saldo awal kas paguyuban per Desember 2026'
+                  : isEn
+                    ? 'Example: Week 1 garbage collection service payment'
+                    : 'Contoh: Pembayaran jasa angkut sampah minggu ke-1'
               }
               required
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
@@ -288,7 +334,7 @@ export function TransactionModal({
               onClick={onClose}
               className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
-              Batal
+              {isEn ? 'Cancel' : 'Batal'}
             </button>
             <button
               type="submit"
@@ -298,7 +344,13 @@ export function TransactionModal({
                   : 'bg-red-600 hover:bg-red-700'
               }`}
             >
-              {type === 'masuk' ? 'Catat Kas Masuk' : 'Catat Kas Keluar'}
+              {type === 'masuk'
+                ? isEn
+                  ? 'Save Cash Inflow'
+                  : 'Catat Kas Masuk'
+                : isEn
+                  ? 'Save Cash Outflow'
+                  : 'Catat Kas Keluar'}
             </button>
           </div>
         </form>

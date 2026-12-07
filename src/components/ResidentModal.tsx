@@ -1,7 +1,8 @@
 import { CheckCircle2, Clock, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { formatDateId, formatRupiah, getShortMonthLabel, type AppLang } from '../lib/format.ts';
+import { translateHouseStatus } from '../lib/i18n.ts';
 import type { DuesPayment, Resident } from '../types.ts';
-import { formatDateId, formatRupiah, getShortMonthLabel } from '../lib/format.ts';
 
 interface ResidentModalProps {
   open: boolean;
@@ -10,6 +11,7 @@ interface ResidentModalProps {
   duesPayments: DuesPayment[];
   year: number;
   isPengurus: boolean;
+  lang: AppLang;
   onClose: () => void;
   onSaveResident: (
     mode: 'edit' | 'create',
@@ -24,9 +26,11 @@ export function ResidentModal({
   duesPayments,
   year,
   isPengurus,
+  lang,
   onClose,
   onSaveResident,
 }: ResidentModalProps) {
+  const isEn = lang === 'en';
   const [mode, setMode] = useState<'view' | 'edit' | 'create'>(initialMode);
   const [blok, setBlok] = useState('');
   const [noRumah, setNoRumah] = useState('');
@@ -88,22 +92,30 @@ export function ResidentModal({
           <div>
             <h2 id="resident-modal-title" className="font-display text-lg font-bold text-slate-900">
               {mode === 'create'
-                ? 'Tambah Data Warga Baru'
+                ? isEn
+                  ? 'Add New Resident'
+                  : 'Tambah Data Warga Baru'
                 : mode === 'edit'
-                  ? `Edit Unit ${resident?.id ?? ''}`
-                  : `Kartu Iuran Unit ${resident?.id ?? ''}`}
+                  ? isEn
+                    ? `Edit Unit ${resident?.id ?? ''}`
+                    : `Edit Unit ${resident?.id ?? ''}`
+                  : isEn
+                    ? `Unit ${resident?.id ?? ''} Dues Card`
+                    : `Kartu Iuran Unit ${resident?.id ?? ''}`}
             </h2>
             {resident && mode !== 'create' && (
               <p className="mt-1 text-xs text-slate-500">
-                Pemilik: {resident.namaKonsumen}
-                {resident.namaPasangan ? ` · Pasangan: ${resident.namaPasangan}` : ''}
+                {isEn ? 'Owner' : 'Pemilik'}: {resident.namaKonsumen}
+                {resident.namaPasangan
+                  ? ` · ${isEn ? 'Spouse' : 'Pasangan'}: ${resident.namaPasangan}`
+                  : ''}
               </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -114,11 +126,17 @@ export function ResidentModal({
           <div className="mt-5 space-y-5">
             <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
               <div>
-                <div className="text-slate-500">Status Hunian</div>
-                <div className="mt-0.5 font-semibold text-slate-900">{resident.statusRumah}</div>
+                <div className="text-slate-500">
+                  {isEn ? 'Occupancy Status' : 'Status Hunian'}
+                </div>
+                <div className="mt-0.5 font-semibold text-slate-900">
+                  {translateHouseStatus(resident.statusRumah, lang)}
+                </div>
               </div>
               <div>
-                <div className="text-slate-500">Penghuni / Pengontrak</div>
+                <div className="text-slate-500">
+                  {isEn ? 'Occupant / Tenant' : 'Penghuni / Pengontrak'}
+                </div>
                 <div className="mt-0.5 font-semibold text-slate-900">
                   {resident.namaPengontrak || resident.namaKonsumen}
                 </div>
@@ -126,13 +144,17 @@ export function ResidentModal({
               {isPengurus && (
                 <>
                   <div>
-                    <div className="text-slate-500">No. HP Pemilik</div>
+                    <div className="text-slate-500">
+                      {isEn ? 'Owner Phone' : 'No. HP Pemilik'}
+                    </div>
                     <div className="mt-0.5 font-mono-tabular font-semibold text-slate-900">
                       {resident.noHp || '-'}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">No. HP Pasangan / Pengontrak</div>
+                    <div className="text-slate-500">
+                      {isEn ? 'Spouse / Tenant Phone' : 'No. HP Pasangan / Pengontrak'}
+                    </div>
                     <div className="mt-0.5 font-mono-tabular font-semibold text-slate-900">
                       {resident.noHpPengontrak || resident.noHpPasangan || '-'}
                     </div>
@@ -143,7 +165,7 @@ export function ResidentModal({
 
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
-                Riwayat Iuran Tahun {year}
+                {isEn ? `Dues History ${year}` : `Riwayat Iuran Tahun ${year}`}
               </h3>
               <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
                 {Array.from({ length: 12 }, (_, idx) => {
@@ -160,7 +182,7 @@ export function ResidentModal({
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold">{getShortMonthLabel(m)}</span>
+                        <span className="font-semibold">{getShortMonthLabel(m, lang)}</span>
                         {payment ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-teal-700" />
                         ) : (
@@ -168,11 +190,11 @@ export function ResidentModal({
                         )}
                       </div>
                       <div className="mt-1 font-mono-tabular text-[11px]">
-                        {payment ? formatRupiah(payment.amount) : 'Belum'}
+                        {payment ? formatRupiah(payment.amount) : isEn ? 'Unpaid' : 'Belum'}
                       </div>
                       {payment && (
                         <div className="mt-0.5 text-[10px] text-teal-700">
-                          {formatDateId(payment.paidAt)}
+                          {formatDateId(payment.paidAt, lang)}
                         </div>
                       )}
                     </div>
@@ -188,7 +210,7 @@ export function ResidentModal({
                   onClick={() => setMode('edit')}
                   className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
                 >
-                  Edit Data Warga
+                  {isEn ? 'Edit Resident' : 'Edit Data Warga'}
                 </button>
               ) : (
                 <div />
@@ -198,7 +220,7 @@ export function ResidentModal({
                 onClick={onClose}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
               >
-                Tutup
+                {isEn ? 'Close' : 'Tutup'}
               </button>
             </div>
           </div>
@@ -206,26 +228,30 @@ export function ResidentModal({
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Blok</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Block' : 'Blok'}
+                </label>
                 <input
                   type="text"
                   value={blok}
                   onChange={(e) => setBlok(e.target.value)}
                   disabled={mode === 'edit'}
                   required
-                  placeholder="Contoh: A"
+                  placeholder={isEn ? 'Example: A' : 'Contoh: A'}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase text-slate-900 disabled:bg-slate-100 focus:border-teal-700 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">No. Rumah</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'House No.' : 'No. Rumah'}
+                </label>
                 <input
                   type="text"
                   value={noRumah}
                   onChange={(e) => setNoRumah(e.target.value)}
                   disabled={mode === 'edit'}
                   required
-                  placeholder="Contoh: 12"
+                  placeholder={isEn ? 'Example: 12' : 'Contoh: 12'}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 disabled:bg-slate-100 focus:border-teal-700 focus:outline-none"
                 />
               </div>
@@ -233,7 +259,9 @@ export function ResidentModal({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Nama Pemilik / Konsumen</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Owner Name' : 'Nama Pemilik / Konsumen'}
+                </label>
                 <input
                   type="text"
                   value={namaKonsumen}
@@ -243,7 +271,9 @@ export function ResidentModal({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">No. HP Pemilik</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Owner Phone' : 'No. HP Pemilik'}
+                </label>
                 <input
                   type="text"
                   value={noHp}
@@ -256,7 +286,9 @@ export function ResidentModal({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Nama Pasangan</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Spouse Name' : 'Nama Pasangan'}
+                </label>
                 <input
                   type="text"
                   value={namaPasangan}
@@ -265,22 +297,26 @@ export function ResidentModal({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">Status Rumah</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Occupancy Status' : 'Status Rumah'}
+                </label>
                 <select
                   value={statusRumah}
                   onChange={(e) => setStatusRumah(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
                 >
-                  <option value="Dihuni Pemilik">Dihuni Pemilik</option>
-                  <option value="Kontrak">Kontrak</option>
-                  <option value="Kosong">Kosong</option>
+                  <option value="Dihuni Pemilik">{isEn ? 'Owner Occupied' : 'Dihuni Pemilik'}</option>
+                  <option value="Kontrak">{isEn ? 'Rented' : 'Kontrak'}</option>
+                  <option value="Kosong">{isEn ? 'Vacant' : 'Kosong'}</option>
                 </select>
               </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Nama Pengontrak (Jika Ada)</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Tenant Name (If Any)' : 'Nama Pengontrak (Jika Ada)'}
+                </label>
                 <input
                   type="text"
                   value={namaPengontrak}
@@ -289,7 +325,9 @@ export function ResidentModal({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">No. HP Pengontrak</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  {isEn ? 'Tenant Phone' : 'No. HP Pengontrak'}
+                </label>
                 <input
                   type="text"
                   value={noHpPengontrak}
@@ -306,7 +344,11 @@ export function ResidentModal({
                 onChange={(e) => setIsActive(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-700"
               />
-              <span>Warga aktif wajib iuran bulanan</span>
+              <span>
+                {isEn
+                  ? 'Active resident subject to monthly dues'
+                  : 'Warga aktif wajib iuran bulanan'}
+              </span>
             </label>
 
             <div className="flex items-center justify-end gap-3 pt-2">
@@ -315,13 +357,13 @@ export function ResidentModal({
                 onClick={onClose}
                 className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                Batal
+                {isEn ? 'Cancel' : 'Batal'}
               </button>
               <button
                 type="submit"
                 className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 cursor-pointer"
               >
-                Simpan Data Warga
+                {isEn ? 'Save Resident' : 'Simpan Data Warga'}
               </button>
             </div>
           </form>

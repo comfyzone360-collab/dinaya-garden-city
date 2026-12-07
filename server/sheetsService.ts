@@ -201,7 +201,15 @@ export async function ensureSpreadsheetTabs(
     });
   }
 
+  verifiedTabSpreadsheetIds.add(spreadsheetId);
   return meta;
+}
+
+const verifiedTabSpreadsheetIds = new Set<string>();
+
+async function ensureTabsOnce(accessToken: string, spreadsheetId: string): Promise<void> {
+  if (!spreadsheetId || verifiedTabSpreadsheetIds.has(spreadsheetId)) return;
+  await ensureSpreadsheetTabs(accessToken, spreadsheetId);
 }
 
 function serializeResidents(residents: Resident[]): (string | number | boolean)[][] {
@@ -358,6 +366,7 @@ export async function writeLedgerTabsToSheet(
   store: PersistedStore,
 ): Promise<void> {
   if (!spreadsheetId) return;
+  await ensureTabsOnce(accessToken, spreadsheetId);
   await Promise.all([
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.DUES, serializeDues(store.duesPayments)),
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_MASUK, serializeKasMasuk(store.transactions)),
@@ -373,6 +382,7 @@ export async function writeResidentsTabToSheet(
   auditLogs?: AuditLogEntry[],
 ): Promise<void> {
   if (!spreadsheetId) return;
+  await ensureTabsOnce(accessToken, spreadsheetId);
   const tasks: Promise<void>[] = [
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.RESIDENTS, serializeResidents(residents)),
   ];
@@ -391,6 +401,7 @@ export async function writeSettingsTabToSheet(
   auditLogs?: AuditLogEntry[],
 ): Promise<void> {
   if (!spreadsheetId) return;
+  await ensureTabsOnce(accessToken, spreadsheetId);
   const tasks: Promise<void>[] = [
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.SETTINGS, serializeSettings(settings)),
   ];
@@ -408,6 +419,7 @@ export async function writeAuditTabToSheet(
   auditLogs: AuditLogEntry[],
 ): Promise<void> {
   if (!spreadsheetId) return;
+  await ensureTabsOnce(accessToken, spreadsheetId);
   await clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs));
 }
 

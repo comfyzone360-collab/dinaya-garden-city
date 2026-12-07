@@ -1,12 +1,13 @@
 import { Settings2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { formatRupiah } from '../lib/format.ts';
+import { formatRupiah, type AppLang } from '../lib/format.ts';
 
 const PRESET_AMOUNTS = [100000, 150000, 200000, 250000];
 
 interface DuesDefaultModalProps {
   open: boolean;
   currentDefaultAmount: number;
+  lang: AppLang;
   onClose: () => void;
   onSaveDefaultAmount: (nextAmount: number) => void;
 }
@@ -14,6 +15,7 @@ interface DuesDefaultModalProps {
 export function DuesDefaultModal({
   open,
   currentDefaultAmount,
+  lang,
   onClose,
   onSaveDefaultAmount,
 }: DuesDefaultModalProps) {
@@ -27,6 +29,7 @@ export function DuesDefaultModal({
 
   if (!open) return null;
 
+  const isEn = lang === 'en';
   const parsedAmount = Number.parseInt(amountInput.replace(/[^0-9]/g, ''), 10) || 0;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -50,17 +53,19 @@ export function DuesDefaultModal({
             </div>
             <div>
               <h2 id="dues-default-title" className="font-display text-lg font-bold text-slate-900">
-                Atur Default Iuran Bulanan
+                {isEn ? 'Set Default Monthly Dues' : 'Atur Default Iuran Bulanan'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Berlaku untuk input bayar iuran dan tagihan baru.
+                {isEn
+                  ? 'Applies to new dues payments and billing invoices.'
+                  : 'Berlaku untuk input bayar iuran dan tagihan baru.'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -70,7 +75,7 @@ export function DuesDefaultModal({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div>
             <label htmlFor="default-dues-input" className="block text-xs font-semibold text-slate-700">
-              Besaran Default Iuran per Bulan (Rp)
+              {isEn ? 'Default Monthly Dues Amount (Rp)' : 'Besaran Default Iuran per Bulan (Rp)'}
             </label>
             <input
               id="default-dues-input"
@@ -110,14 +115,14 @@ export function DuesDefaultModal({
               onClick={onClose}
               className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
-              Batal
+              {isEn ? 'Cancel' : 'Batal'}
             </button>
             <button
               type="submit"
               disabled={parsedAmount <= 0}
               className="min-h-[44px] rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
-              Simpan Default
+              {isEn ? 'Save Default' : 'Simpan Default'}
             </button>
           </div>
         </form>

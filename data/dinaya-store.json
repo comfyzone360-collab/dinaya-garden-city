@@ -2122,5 +2122,15 @@
     "bankInfo": "",
     "updatedAt": "2026-12-07T06:07:00.043Z"
   },
-  "spreadsheet": null
+  "spreadsheet": {
+    "spreadsheetId": "1f2bId9QJxifrt0miJdxwsKUbxe3SFaG5ZM7xK9VePkQ",
+    "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1f2bId9QJxifrt0miJdxwsKUbxe3SFaG5ZM7xK9VePkQ/edit",
+    "title": "Database Kas Dinaya Garden City",
+    "linkedByEmail": "comfyzone360@gmail.com",
+    "allowedEmails": [
+      "comfyzone360@gmail.com"
+    ],
+    "lastSyncedAt": "",
+    "appsScriptUrl": "https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec"
+  }
 }

@@ -21,6 +21,14 @@ export interface PersistedStore {
   spreadsheet: SpreadsheetConfig | null;
 }
 
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec';
+
+export const DEFAULT_SPREADSHEET_ID = '1f2bId9QJxifrt0miJdxwsKUbxe3SFaG5ZM7xK9VePkQ';
+export const DEFAULT_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1f2bId9QJxifrt0miJdxwsKUbxe3SFaG5ZM7xK9VePkQ/edit';
+export const DEFAULT_OWNER_EMAIL = 'comfyzone360@gmail.com';
+
 export function createDefaultStoreFromResidents(residents: Resident[]): PersistedStore {
   const now = new Date().toISOString();
   return {
@@ -37,7 +45,15 @@ export function createDefaultStoreFromResidents(residents: Resident[]): Persiste
       kasKeluarCategories: [...KAS_KELUAR_CATEGORIES],
       updatedAt: now,
     },
-    spreadsheet: null,
+    spreadsheet: {
+      spreadsheetId: DEFAULT_SPREADSHEET_ID,
+      spreadsheetUrl: DEFAULT_SPREADSHEET_URL,
+      title: 'Database Kas Dinaya Garden City',
+      linkedByEmail: DEFAULT_OWNER_EMAIL,
+      allowedEmails: [DEFAULT_OWNER_EMAIL],
+      lastSyncedAt: '',
+      appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
+    },
   };
 }
 
@@ -63,6 +79,13 @@ export function normalizeLoadedStore(
       }
     : fallback.settings;
 
+  const spreadsheet = parsed.spreadsheet
+    ? {
+        ...parsed.spreadsheet,
+        appsScriptUrl: parsed.spreadsheet.appsScriptUrl ?? DEFAULT_APPS_SCRIPT_URL,
+      }
+    : fallback.spreadsheet;
+
   return {
     residents:
       Array.isArray(parsed.residents) && parsed.residents.length > 0
@@ -72,7 +95,7 @@ export function normalizeLoadedStore(
     transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     settings: mergedSettings,
-    spreadsheet: parsed.spreadsheet ?? null,
+    spreadsheet,
   };
 }
 
@@ -103,9 +126,6 @@ export function appendAuditLog(
   }
   return entry;
 }
-
-export const DEFAULT_APPS_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec';
 
 export function toClientState(
   store: PersistedStore,

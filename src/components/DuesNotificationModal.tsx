@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { buildWhatsAppUrl, type BillingPayload } from '../lib/billing.ts';
-import { formatPeriodLabel, formatRupiah } from '../lib/format.ts';
+import { formatPeriodLabel, formatRupiah, type AppLang } from '../lib/format.ts';
 import type { CommunitySettings, Resident } from '../types.ts';
 
 export interface ArrearsNotificationItem {
@@ -28,6 +28,7 @@ interface DuesNotificationModalProps {
   items: ArrearsNotificationItem[];
   settings: CommunitySettings;
   isPengurus: boolean;
+  lang: AppLang;
   onClose: () => void;
   onPayResident: (resident: Resident, monthsCount: number) => void;
   onOpenBilling: (payload: BillingPayload) => void;
@@ -39,10 +40,12 @@ export function DuesNotificationModal({
   items,
   settings,
   isPengurus,
+  lang,
   onClose,
   onPayResident,
   onOpenBilling,
 }: DuesNotificationModalProps) {
+  const isEn = lang === 'en';
   const overdueMoreThanOne = useMemo(
     () => items.filter((item) => item.isOverdueMoreThanOneMonth),
     [items],
@@ -90,7 +93,11 @@ export function DuesNotificationModal({
 
   const handleBrowserNotify = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
-      setBrowserNotifStatus('Browser tidak mendukung notifikasi perangkat.');
+      setBrowserNotifStatus(
+        isEn
+          ? 'Browser does not support device notifications.'
+          : 'Browser tidak mendukung notifikasi perangkat.',
+      );
       return;
     }
     try {
@@ -99,21 +106,41 @@ export function DuesNotificationModal({
           ? 'granted'
           : await Notification.requestPermission();
       if (permission !== 'granted') {
-        setBrowserNotifStatus('Izin notifikasi perangkat ditolak browser.');
+        setBrowserNotifStatus(
+          isEn
+            ? 'Device notification permission was denied.'
+            : 'Izin notifikasi perangkat ditolak browser.',
+        );
         return;
       }
       const title =
         overdueMoreThanOne.length > 0
-          ? `Dinaya: ${overdueMoreThanOne.length} warga nunggak > 1 bulan`
-          : `Dinaya: ${items.length} warga belum bayar (${formatPeriodLabel(selectedPeriod)})`;
+          ? isEn
+            ? `Dinaya: ${overdueMoreThanOne.length} units overdue > 1 month`
+            : `Dinaya: ${overdueMoreThanOne.length} warga nunggak > 1 bulan`
+          : isEn
+            ? `Dinaya: ${items.length} units unpaid (${formatPeriodLabel(selectedPeriod, 'en')})`
+            : `Dinaya: ${items.length} warga belum bayar (${formatPeriodLabel(selectedPeriod, 'id')})`;
       const body =
         overdueMoreThanOne.length > 0
-          ? `${items.length} unit belum lunas hingga ${formatPeriodLabel(selectedPeriod)}.`
-          : `Segera kirim pengingat billing WhatsApp ke warga yang belum membayar.`;
+          ? isEn
+            ? `${items.length} units unpaid through ${formatPeriodLabel(selectedPeriod, 'en')}.`
+            : `${items.length} unit belum lunas hingga ${formatPeriodLabel(selectedPeriod, 'id')}.`
+          : isEn
+            ? 'Send WhatsApp billing reminders to unpaid residents.'
+            : 'Segera kirim pengingat billing WhatsApp ke warga yang belum membayar.';
       new Notification(title, { body, icon: '/logo-dinaya.png' });
-      setBrowserNotifStatus('Notifikasi pengingat berhasil dikirim ke perangkat.');
+      setBrowserNotifStatus(
+        isEn
+          ? 'Reminder notification sent to your device.'
+          : 'Notifikasi pengingat berhasil dikirim ke perangkat.',
+      );
     } catch {
-      setBrowserNotifStatus('Notifikasi browser dibatasi pada mode iframe ini.');
+      setBrowserNotifStatus(
+        isEn
+          ? 'Browser notifications are restricted inside this iframe.'
+          : 'Notifikasi browser dibatasi pada mode iframe ini.',
+      );
     }
   };
 
@@ -144,16 +171,22 @@ export function DuesNotificationModal({
             </div>
             <div>
               <h2 id="notif-modal-title" className="font-display text-lg font-bold text-slate-900">
-                Notifikasi Iuran & Tunggakan
+                {isEn ? 'Dues & Arrears Notifications' : 'Notifikasi Iuran & Tunggakan'}
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                <span>Periode s.d. {formatPeriodLabel(selectedPeriod)}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-semibold text-red-700">
-                  {overdueMoreThanOne.length} nunggak &gt; 1 bln
+                <span>
+                  {isEn ? 'Through' : 'Periode s.d.'} {formatPeriodLabel(selectedPeriod, lang)}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{items.length} total belum lunas</span>
+                <span className="font-semibold text-red-700">
+                  {isEn
+                    ? `${overdueMoreThanOne.length} overdue > 1 mo`
+                    : `${overdueMoreThanOne.length} nunggak > 1 bln`}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isEn ? `${items.length} total unpaid` : `${items.length} total belum lunas`}
+                </span>
               </div>
             </div>
           </div>
@@ -161,7 +194,7 @@ export function DuesNotificationModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -181,7 +214,7 @@ export function DuesNotificationModal({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Nunggak &gt; 1 Bln ({overdueMoreThanOne.length})
+                {isEn ? `Overdue > 1 Mo (${overdueMoreThanOne.length})` : `Nunggak > 1 Bln (${overdueMoreThanOne.length})`}
               </button>
               <button
                 type="button"
@@ -192,7 +225,7 @@ export function DuesNotificationModal({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Belum Bayar ({unpaidCurrentOnly.length})
+                {isEn ? `Unpaid (${unpaidCurrentOnly.length})` : `Belum Bayar (${unpaidCurrentOnly.length})`}
               </button>
               <button
                 type="button"
@@ -203,7 +236,7 @@ export function DuesNotificationModal({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Semua ({items.length})
+                {isEn ? `All (${items.length})` : `Semua (${items.length})`}
               </button>
             </div>
 
@@ -213,7 +246,7 @@ export function DuesNotificationModal({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
               <BellRing className="h-3.5 w-3.5 text-teal-700" />
-              <span>Tes Notifikasi HP/PC</span>
+              <span>{isEn ? 'Test Device Notification' : 'Tes Notifikasi HP/PC'}</span>
             </button>
           </div>
 
@@ -225,13 +258,13 @@ export function DuesNotificationModal({
             <select
               value={blockFilter}
               onChange={(e) => setBlockFilter(e.target.value)}
-              aria-label="Filter Blok"
+              aria-label={isEn ? 'Filter Block' : 'Filter Blok'}
               className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
             >
-              <option value="SEMUA">Semua Blok</option>
+              <option value="SEMUA">{isEn ? 'All Blocks' : 'Semua Blok'}</option>
               {blocks.map((b) => (
                 <option key={b} value={b}>
-                  Blok {b}
+                  {isEn ? `Block ${b}` : `Blok ${b}`}
                 </option>
               ))}
             </select>
@@ -242,7 +275,7 @@ export function DuesNotificationModal({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Cari unit atau nama warga..."
+                placeholder={isEn ? 'Search unit or resident name...' : 'Cari unit atau nama warga...'}
                 className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
               />
             </div>
@@ -255,11 +288,17 @@ export function DuesNotificationModal({
             <div className="p-10 text-center space-y-1.5">
               <div className="text-sm font-semibold text-slate-800">
                 {tab === 'nunggak'
-                  ? 'Tidak ada warga yang menunggak lebih dari 1 bulan.'
-                  : 'Tidak ada data tunggakan pada filter ini.'}
+                  ? isEn
+                    ? 'No residents are overdue by more than 1 month.'
+                    : 'Tidak ada warga yang menunggak lebih dari 1 bulan.'
+                  : isEn
+                    ? 'No arrears found for this filter.'
+                    : 'Tidak ada data tunggakan pada filter ini.'}
               </div>
               <p className="text-xs text-slate-500">
-                Periode penagihan dimulai dari Desember 2026 s.d. {formatPeriodLabel(selectedPeriod)}.
+                {isEn
+                  ? `Billing starts from ${formatPeriodLabel('2026-12', 'en')} through ${formatPeriodLabel(selectedPeriod, 'en')}.`
+                  : `Periode penagihan dimulai dari Desember 2026 s.d. ${formatPeriodLabel(selectedPeriod, 'id')}.`}
               </p>
             </div>
           ) : (
@@ -267,11 +306,11 @@ export function DuesNotificationModal({
               const { resident, unpaidMonths, totalDue, isOverdueMoreThanOneMonth } = item;
               const displayName = resident.namaPengontrak || resident.namaKonsumen;
               const billingPayload = makeBillingPayload(item);
-              const waUrl = buildWhatsAppUrl(billingPayload);
+              const waUrl = buildWhatsAppUrl(billingPayload, lang);
               const periodSummary =
                 unpaidMonths.length === 1
-                  ? formatPeriodLabel(unpaidMonths[0])
-                  : `${formatPeriodLabel(unpaidMonths[0])} – ${formatPeriodLabel(unpaidMonths[unpaidMonths.length - 1])}`;
+                  ? formatPeriodLabel(unpaidMonths[0], lang)
+                  : `${formatPeriodLabel(unpaidMonths[0], lang)} – ${formatPeriodLabel(unpaidMonths[unpaidMonths.length - 1], lang)}`;
 
               return (
                 <div
@@ -295,12 +334,16 @@ export function DuesNotificationModal({
                       {isOverdueMoreThanOneMonth ? (
                         <span className="inline-flex items-center gap-1 font-semibold text-red-700">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span>Nunggak {unpaidMonths.length} bulan</span>
+                          <span>
+                            {isEn
+                              ? `Overdue ${unpaidMonths.length} months`
+                              : `Nunggak ${unpaidMonths.length} bulan`}
+                          </span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
                           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                          <span>Belum bayar 1 bulan</span>
+                          <span>{isEn ? 'Unpaid 1 month' : 'Belum bayar 1 bulan'}</span>
                         </span>
                       )}
                       <span aria-hidden="true" className="text-slate-300">
@@ -325,7 +368,7 @@ export function DuesNotificationModal({
                         className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#15803D] whitespace-nowrap"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
-                        <span>Kirim WA</span>
+                        <span>{isEn ? 'Send WA' : 'Kirim WA'}</span>
                       </a>
                     )}
 
@@ -335,7 +378,15 @@ export function DuesNotificationModal({
                       className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                     >
                       <Receipt className="h-3.5 w-3.5 text-slate-600" />
-                      <span>{isPengurus ? 'Billing' : 'Lihat Tagihan'}</span>
+                      <span>
+                        {isPengurus
+                          ? isEn
+                            ? 'Invoice'
+                            : 'Billing'
+                          : isEn
+                            ? 'View Invoice'
+                            : 'Lihat Tagihan'}
+                      </span>
                     </button>
 
                     {isPengurus && (
@@ -347,7 +398,7 @@ export function DuesNotificationModal({
                         }}
                         className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
                       >
-                        Bayar Iuran
+                        {isEn ? 'Pay Dues' : 'Bayar Iuran'}
                       </button>
                     )}
                   </div>

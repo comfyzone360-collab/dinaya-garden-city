@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { CommunitySettings, PaymentMethod, Resident } from '../types.ts';
-import { formatDateId, formatPeriodLabel, formatRupiah } from './format.ts';
+import { formatDateId, formatPeriodLabel, formatRupiah, type AppLang } from './format.ts';
+import { translatePaymentMethod } from './i18n.ts';
 
 export interface BillingPayload {
   kind: 'receipt' | 'invoice';
@@ -25,20 +26,76 @@ export function normalizeWhatsAppPhone(raw: string): string {
   return digits;
 }
 
-export function buildBillingText(payload: BillingPayload): string {
+export function buildBillingText(payload: BillingPayload, lang: AppLang = 'id'): string {
   const { kind, receiptNo, resident, items, paidAt, method, note, settings } = payload;
   const total = items.reduce((sum, item) => sum + item.amount, 0);
+  const ownerLabel = lang === 'en' ? 'Owner' : 'Pemilik';
   const residentName = resident.namaPengontrak
-    ? `${resident.namaPengontrak} (Pemilik: ${resident.namaKonsumen})`
+    ? `${resident.namaPengontrak} (${ownerLabel}: ${resident.namaKonsumen})`
     : resident.namaKonsumen;
 
   const lines: string[] = [];
+
+  if (lang === 'en') {
+    if (kind === 'receipt') {
+      lines.push(`*MONTHLY DUES PAYMENT RECEIPT*`);
+      lines.push(`*${settings.communityName.toUpperCase()}*`);
+      lines.push(`Receipt No: ${receiptNo}`);
+      lines.push(`Payment Date: ${formatDateId(paidAt ?? '', 'en')}`);
+      lines.push(`--------------------------------`);
+      lines.push(`Unit: *Block ${resident.blok} No. ${resident.noRumah}* (${resident.id})`);
+      lines.push(`Resident: ${residentName}`);
+      lines.push(`Method: ${translatePaymentMethod(method ?? 'Transfer', 'en')}`);
+      lines.push(`--------------------------------`);
+      lines.push(`*Month Breakdown:*`);
+      for (const item of items) {
+        lines.push(`• ${formatPeriodLabel(item.period, 'en')} : ${formatRupiah(item.amount)}`);
+      }
+      lines.push(`--------------------------------`);
+      lines.push(`*Total Paid: ${formatRupiah(total)}*`);
+      lines.push(`Status: *PAID*`);
+      if (note) {
+        lines.push(`Note: ${note}`);
+      }
+      lines.push(``);
+      lines.push(`Thank you for your contribution.`);
+      lines.push(`Treasurer: ${settings.treasurerName}`);
+    } else {
+      lines.push(`*MONTHLY DUES BILLING INVOICE*`);
+      lines.push(`*${settings.communityName.toUpperCase()}*`);
+      lines.push(`Invoice No: ${receiptNo}`);
+      lines.push(`--------------------------------`);
+      lines.push(`Dear Mr./Ms.:`);
+      lines.push(`*${residentName}*`);
+      lines.push(`Unit: *Block ${resident.blok} No. ${resident.noRumah}* (${resident.id})`);
+      lines.push(`--------------------------------`);
+      lines.push(
+        items.length > 1
+          ? `*Arrears Breakdown (${items.length} Months):*`
+          : `*Unpaid Monthly Dues:*`,
+      );
+      for (const item of items) {
+        lines.push(`• ${formatPeriodLabel(item.period, 'en')} : ${formatRupiah(item.amount)}`);
+      }
+      lines.push(`--------------------------------`);
+      lines.push(`*Total Due: ${formatRupiah(total)}*`);
+      if (settings.bankInfo) {
+        lines.push(``);
+        lines.push(`Payment can be transferred to:`);
+        lines.push(`${settings.bankInfo}`);
+      }
+      lines.push(``);
+      lines.push(`Please confirm after making your payment. Thank you.`);
+      lines.push(`Treasurer: ${settings.treasurerName}`);
+    }
+    return lines.join('\n');
+  }
 
   if (kind === 'receipt') {
     lines.push(`*BUKTI PEMBAYARAN IURAN KAS*`);
     lines.push(`*${settings.communityName.toUpperCase()}*`);
     lines.push(`No. Bukti: ${receiptNo}`);
-    lines.push(`Tanggal Bayar: ${formatDateId(paidAt ?? '')}`);
+    lines.push(`Tanggal Bayar: ${formatDateId(paidAt ?? '', 'id')}`);
     lines.push(`--------------------------------`);
     lines.push(`Unit: *Blok ${resident.blok} No. ${resident.noRumah}* (${resident.id})`);
     lines.push(`Warga: ${residentName}`);
@@ -46,7 +103,7 @@ export function buildBillingText(payload: BillingPayload): string {
     lines.push(`--------------------------------`);
     lines.push(`*Rincian Bulan:*`);
     for (const item of items) {
-      lines.push(`• ${formatPeriodLabel(item.period)} : ${formatRupiah(item.amount)}`);
+      lines.push(`• ${formatPeriodLabel(item.period, 'id')} : ${formatRupiah(item.amount)}`);
     }
     lines.push(`--------------------------------`);
     lines.push(`*Total Dibayar: ${formatRupiah(total)}*`);
@@ -72,7 +129,7 @@ export function buildBillingText(payload: BillingPayload): string {
         : `*Rincian Iuran Belum Dibayar:*`,
     );
     for (const item of items) {
-      lines.push(`• ${formatPeriodLabel(item.period)} : ${formatRupiah(item.amount)}`);
+      lines.push(`• ${formatPeriodLabel(item.period, 'id')} : ${formatRupiah(item.amount)}`);
     }
     lines.push(`--------------------------------`);
     lines.push(`*Total Tagihan: ${formatRupiah(total)}*`);
@@ -89,21 +146,22 @@ export function buildBillingText(payload: BillingPayload): string {
   return lines.join('\n');
 }
 
-export function buildWhatsAppUrl(payload: BillingPayload): string {
+export function buildWhatsAppUrl(payload: BillingPayload, lang: AppLang = 'id'): string {
   const rawPhone =
     payload.resident.noHpPengontrak ||
     payload.resident.noHp ||
     payload.resident.noHpPasangan;
   const phone = normalizeWhatsAppPhone(rawPhone);
-  const text = encodeURIComponent(buildBillingText(payload));
+  const text = encodeURIComponent(buildBillingText(payload, lang));
   return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
 }
 
-export function downloadBillingPdf(payload: BillingPayload): void {
+export function downloadBillingPdf(payload: BillingPayload, lang: AppLang = 'id'): void {
   const { kind, receiptNo, resident, items, paidAt, method, note, settings } = payload;
   const total = items.reduce((sum, item) => sum + item.amount, 0);
+  const ownerLabel = lang === 'en' ? 'Owner' : 'Pemilik';
   const residentName = resident.namaPengontrak
-    ? `${resident.namaPengontrak} (Pemilik: ${resident.namaKonsumen})`
+    ? `${resident.namaPengontrak} (${ownerLabel}: ${resident.namaKonsumen})`
     : resident.namaKonsumen;
 
   const doc = new jsPDF({
@@ -128,9 +186,13 @@ export function downloadBillingPdf(payload: BillingPayload): void {
   doc.setFontSize(9);
   doc.setTextColor(226, 232, 240);
   doc.text(
-    kind === 'receipt'
-      ? 'BUKTI PEMBAYARAN IURAN KAS WARGA'
-      : 'SURAT TAGIHAN IURAN KAS WARGA',
+    lang === 'en'
+      ? kind === 'receipt'
+        ? 'RESIDENT DUES PAYMENT RECEIPT'
+        : 'RESIDENT DUES BILLING INVOICE'
+      : kind === 'receipt'
+        ? 'BUKTI PEMBAYARAN IURAN KAS WARGA'
+        : 'SURAT TAGIHAN IURAN KAS WARGA',
     14,
     19,
   );
@@ -142,22 +204,41 @@ export function downloadBillingPdf(payload: BillingPayload): void {
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text(`Unit: Blok ${resident.blok} No. ${resident.noRumah} (${resident.id})`, 14, y);
+  doc.text(
+    lang === 'en'
+      ? `Unit: Block ${resident.blok} No. ${resident.noRumah} (${resident.id})`
+      : `Unit: Blok ${resident.blok} No. ${resident.noRumah} (${resident.id})`,
+    14,
+    y,
+  );
 
   y += 6;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
-  doc.text(`Warga: ${residentName}`, 14, y, { maxWidth: pageWidth - 28 });
+  doc.text(
+    lang === 'en' ? `Resident: ${residentName}` : `Warga: ${residentName}`,
+    14,
+    y,
+    { maxWidth: pageWidth - 28 },
+  );
 
   y += 6;
   if (kind === 'receipt') {
     doc.text(
-      `Tanggal Bayar: ${formatDateId(paidAt ?? '')}   |   Metode: ${method ?? 'Transfer'}`,
+      lang === 'en'
+        ? `Payment Date: ${formatDateId(paidAt ?? '', 'en')}   |   Method: ${translatePaymentMethod(method ?? 'Transfer', 'en')}`
+        : `Tanggal Bayar: ${formatDateId(paidAt ?? '', 'id')}   |   Metode: ${method ?? 'Transfer'}`,
       14,
       y,
     );
   } else {
-    doc.text(`Status: Belum Lunas (${items.length} bulan)`, 14, y);
+    doc.text(
+      lang === 'en'
+        ? `Status: Unpaid (${items.length} ${items.length > 1 ? 'months' : 'month'})`
+        : `Status: Belum Lunas (${items.length} bulan)`,
+      14,
+      y,
+    );
   }
 
   y += 7;
@@ -170,8 +251,8 @@ export function downloadBillingPdf(payload: BillingPayload): void {
   doc.rect(14, y - 4.5, pageWidth - 28, 7, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.text('Periode Iuran', 17, y);
-  doc.text('Nominal', pageWidth - 17, y, { align: 'right' });
+  doc.text(lang === 'en' ? 'Billing Period' : 'Periode Iuran', 17, y);
+  doc.text(lang === 'en' ? 'Amount' : 'Nominal', pageWidth - 17, y, { align: 'right' });
   y += 6.5;
 
   doc.setFont('helvetica', 'normal');
@@ -181,7 +262,7 @@ export function downloadBillingPdf(payload: BillingPayload): void {
       doc.addPage();
       y = 18;
     }
-    doc.text(formatPeriodLabel(item.period), 17, y);
+    doc.text(formatPeriodLabel(item.period, lang), 17, y);
     doc.text(formatRupiah(item.amount), pageWidth - 17, y, { align: 'right' });
     doc.setDrawColor(226, 232, 240);
     doc.line(14, y + 2, pageWidth - 14, y + 2);
@@ -194,7 +275,17 @@ export function downloadBillingPdf(payload: BillingPayload): void {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(15, 118, 110);
-  doc.text(kind === 'receipt' ? 'TOTAL LUNAS' : 'TOTAL TAGIHAN', 17, y + 1);
+  doc.text(
+    lang === 'en'
+      ? kind === 'receipt'
+        ? 'TOTAL PAID'
+        : 'TOTAL DUE'
+      : kind === 'receipt'
+        ? 'TOTAL LUNAS'
+        : 'TOTAL TAGIHAN',
+    17,
+    y + 1,
+  );
   doc.text(formatRupiah(total), pageWidth - 17, y + 1, { align: 'right' });
 
   y += 12;
@@ -202,24 +293,43 @@ export function downloadBillingPdf(payload: BillingPayload): void {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   if (note) {
-    doc.text(`Catatan: ${note}`, 14, y, { maxWidth: pageWidth - 28 });
+    doc.text(`${lang === 'en' ? 'Note' : 'Catatan'}: ${note}`, 14, y, {
+      maxWidth: pageWidth - 28,
+    });
     y += 6;
   }
   if (kind === 'invoice' && settings.bankInfo) {
-    doc.text(`Rekening Pembayaran: ${settings.bankInfo}`, 14, y, {
-      maxWidth: pageWidth - 28,
-    });
+    doc.text(
+      `${lang === 'en' ? 'Payment Account' : 'Rekening Pembayaran'}: ${settings.bankInfo}`,
+      14,
+      y,
+      {
+        maxWidth: pageWidth - 28,
+      },
+    );
     y += 6;
   }
 
   y += 6;
   doc.setTextColor(15, 23, 42);
-  doc.text(`Bendahara Paguyuban`, pageWidth - 14, y, { align: 'right' });
+  doc.text(
+    lang === 'en' ? 'Community Treasurer' : 'Bendahara Paguyuban',
+    pageWidth - 14,
+    y,
+    { align: 'right' },
+  );
   y += 5;
   doc.setFont('helvetica', 'bold');
   doc.text(settings.treasurerName, pageWidth - 14, y, { align: 'right' });
 
-  const filePrefix = kind === 'receipt' ? 'Bukti_Bayar' : 'Tagihan_Iuran';
+  const filePrefix =
+    lang === 'en'
+      ? kind === 'receipt'
+        ? 'Payment_Receipt'
+        : 'Dues_Invoice'
+      : kind === 'receipt'
+        ? 'Bukti_Bayar'
+        : 'Tagihan_Iuran';
   const periodTag = items[0]?.period ?? 'iuran';
   doc.save(`${filePrefix}_${resident.id}_${periodTag}.pdf`);
 }

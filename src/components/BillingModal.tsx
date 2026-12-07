@@ -6,23 +6,26 @@ import {
   downloadBillingPdf,
   type BillingPayload,
 } from '../lib/billing.ts';
-import { formatDateId, formatPeriodLabel, formatRupiah } from '../lib/format.ts';
+import { formatDateId, formatPeriodLabel, formatRupiah, type AppLang } from '../lib/format.ts';
+import { translatePaymentMethod } from '../lib/i18n.ts';
 
 interface BillingModalProps {
   open: boolean;
   payload: BillingPayload | null;
+  lang: AppLang;
   onClose: () => void;
 }
 
-export function BillingModal({ open, payload, onClose }: BillingModalProps) {
+export function BillingModal({ open, payload, lang, onClose }: BillingModalProps) {
   const [copied, setCopied] = useState(false);
 
   if (!open || !payload) return null;
 
+  const isEn = lang === 'en';
   const { kind, receiptNo, resident, items, paidAt, method, note, settings } = payload;
   const total = items.reduce((sum, item) => sum + item.amount, 0);
-  const waUrl = buildWhatsAppUrl(payload);
-  const plainText = buildBillingText(payload);
+  const waUrl = buildWhatsAppUrl(payload, lang);
+  const plainText = buildBillingText(payload, lang);
 
   const handleCopy = () => {
     void navigator.clipboard.writeText(plainText);
@@ -41,7 +44,13 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
           <div>
             <h2 id="billing-modal-title" className="font-display text-lg font-bold text-slate-900">
-              {kind === 'receipt' ? 'Bukti Bayar Iuran (Kuitansi)' : 'Billing Tagihan Iuran'}
+              {isEn
+                ? kind === 'receipt'
+                  ? 'Dues Payment Receipt'
+                  : 'Dues Billing Invoice'
+                : kind === 'receipt'
+                  ? 'Bukti Bayar Iuran (Kuitansi)'
+                  : 'Billing Tagihan Iuran'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               No. {receiptNo} · Unit {resident.id}
@@ -50,7 +59,7 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -71,7 +80,13 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
                   {settings.communityName.toUpperCase()}
                 </div>
                 <div className="text-[11px] text-slate-300">
-                  {kind === 'receipt' ? 'Kuitansi Resmi Lunas' : 'Rincian Tagihan Iuran'}
+                  {isEn
+                    ? kind === 'receipt'
+                      ? 'Official Paid Receipt'
+                      : 'Dues Invoice Details'
+                    : kind === 'receipt'
+                      ? 'Kuitansi Resmi Lunas'
+                      : 'Rincian Tagihan Iuran'}
                 </div>
               </div>
             </div>
@@ -82,16 +97,19 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
 
           <div className="p-4 space-y-3 text-xs">
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Nama Warga</span>
+              <span className="text-slate-500">{isEn ? 'Resident Name' : 'Nama Warga'}</span>
               <span className="text-right font-semibold text-slate-900">
                 {resident.namaPengontrak || resident.namaKonsumen}
               </span>
             </div>
             {kind === 'receipt' && (
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Tgl Bayar & Metode</span>
+                <span className="text-slate-500">
+                  {isEn ? 'Paid Date & Method' : 'Tgl Bayar & Metode'}
+                </span>
                 <span className="font-mono-tabular font-medium text-slate-800">
-                  {formatDateId(paidAt ?? '')} · {method ?? 'Transfer'}
+                  {formatDateId(paidAt ?? '', lang)} ·{' '}
+                  {translatePaymentMethod(method ?? 'Transfer', lang)}
                 </span>
               </div>
             )}
@@ -99,7 +117,7 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
             <div className="border-t border-slate-200 pt-2.5 space-y-1.5">
               {items.map((item) => (
                 <div key={item.period} className="flex justify-between">
-                  <span className="text-slate-700">{formatPeriodLabel(item.period)}</span>
+                  <span className="text-slate-700">{formatPeriodLabel(item.period, lang)}</span>
                   <span className="font-mono-tabular font-semibold text-slate-900">
                     {formatRupiah(item.amount)}
                   </span>
@@ -109,7 +127,13 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
 
             <div className="flex items-center justify-between border-t border-slate-200 pt-2.5">
               <span className="font-semibold text-slate-800">
-                {kind === 'receipt' ? 'Total Dibayar' : 'Total Tagihan'}
+                {isEn
+                  ? kind === 'receipt'
+                    ? 'Total Paid'
+                    : 'Total Due'
+                  : kind === 'receipt'
+                    ? 'Total Dibayar'
+                    : 'Total Tagihan'}
               </span>
               <span
                 className={`font-mono-tabular text-base font-bold ${
@@ -121,11 +145,13 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
             </div>
 
             {note && (
-              <div className="text-[11px] text-slate-500">Catatan: {note}</div>
+              <div className="text-[11px] text-slate-500">
+                {isEn ? 'Note' : 'Catatan'}: {note}
+              </div>
             )}
             {kind === 'invoice' && settings.bankInfo && (
               <div className="rounded-lg bg-white border border-slate-200 p-2.5 text-[11px] text-slate-700">
-                Rekening Transfer: <strong>{settings.bankInfo}</strong>
+                {isEn ? 'Transfer Account' : 'Rekening Transfer'}: <strong>{settings.bankInfo}</strong>
               </div>
             )}
           </div>
@@ -140,17 +166,17 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
             className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#15803D]"
           >
             <MessageCircle className="h-4 w-4" />
-            <span>Kirim via WhatsApp</span>
+            <span>{isEn ? 'Send via WhatsApp' : 'Kirim via WhatsApp'}</span>
           </a>
 
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => downloadBillingPdf(payload)}
+              onClick={() => downloadBillingPdf(payload, lang)}
               className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
             >
               <FileDown className="h-4 w-4 text-teal-700" />
-              <span>Download PDF</span>
+              <span>{isEn ? 'Download PDF' : 'Download PDF'}</span>
             </button>
 
             <button
@@ -161,12 +187,12 @@ export function BillingModal({ open, payload, onClose }: BillingModalProps) {
               {copied ? (
                 <>
                   <Check className="h-4 w-4 text-teal-700" />
-                  <span>Tersalin</span>
+                  <span>{isEn ? 'Copied' : 'Tersalin'}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4 text-slate-600" />
-                  <span>Salin Teks</span>
+                  <span>{isEn ? 'Copy Text' : 'Salin Teks'}</span>
                 </>
               )}
             </button>

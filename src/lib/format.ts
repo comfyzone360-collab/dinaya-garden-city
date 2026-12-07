@@ -1,3 +1,5 @@
+export type AppLang = 'id' | 'en';
+
 const rupiahFormatter = new Intl.NumberFormat('id-ID', {
   style: 'currency',
   currency: 'IDR',
@@ -23,6 +25,21 @@ const MONTH_NAMES_ID = [
   'Desember',
 ];
 
+const MONTH_NAMES_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
 const SHORT_MONTHS_ID = [
   'Jan',
   'Feb',
@@ -38,30 +55,56 @@ const SHORT_MONTHS_ID = [
   'Des',
 ];
 
-export function formatPeriodLabel(period: string): string {
+const SHORT_MONTHS_EN = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+export function formatPeriodLabel(period: string, lang: AppLang = 'id'): string {
   const [year, month] = period.split('-');
   const mIdx = Number.parseInt(month ?? '', 10) - 1;
   if (!year || mIdx < 0 || mIdx > 11) return period;
-  return `${MONTH_NAMES_ID[mIdx]} ${year}`;
+  const list = lang === 'en' ? MONTH_NAMES_EN : MONTH_NAMES_ID;
+  return `${list[mIdx]} ${year}`;
 }
 
-export function getShortMonthLabel(monthNum: number): string {
-  return SHORT_MONTHS_ID[monthNum - 1] ?? String(monthNum);
+export function getShortMonthLabel(monthNum: number, lang: AppLang = 'id'): string {
+  const list = lang === 'en' ? SHORT_MONTHS_EN : SHORT_MONTHS_ID;
+  return list[monthNum - 1] ?? String(monthNum);
 }
 
-export function formatDateId(isoDate: string): string {
+export function formatShortPeriodLabel(period: string, lang: AppLang = 'id'): string {
+  const [year, month] = period.split('-');
+  const mIdx = Number.parseInt(month ?? '', 10) - 1;
+  if (!year || mIdx < 0 || mIdx > 11) return period;
+  const list = lang === 'en' ? SHORT_MONTHS_EN : SHORT_MONTHS_ID;
+  return `${list[mIdx]} ${year}`;
+}
+
+export function formatDateId(isoDate: string, lang: AppLang = 'id'): string {
   if (!isoDate) return '-';
   const [year, month, day] = isoDate.slice(0, 10).split('-');
   const mIdx = Number.parseInt(month ?? '', 10) - 1;
   if (!year || !day || mIdx < 0 || mIdx > 11) return isoDate;
-  return `${day} ${SHORT_MONTHS_ID[mIdx]} ${year}`;
+  const list = lang === 'en' ? SHORT_MONTHS_EN : SHORT_MONTHS_ID;
+  return `${day} ${list[mIdx]} ${year}`;
 }
 
-export function formatTimestampId(iso: string): string {
+export function formatTimestampId(iso: string, lang: AppLang = 'id'): string {
   if (!iso) return '-';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString('id-ID', {
+  return dt.toLocaleString(lang === 'en' ? 'en-US' : 'id-ID', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',

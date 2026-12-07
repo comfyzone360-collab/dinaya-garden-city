@@ -1,14 +1,17 @@
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 import { useState } from 'react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall.ts';
+import type { AppLang } from '../lib/format.ts';
 
-export function PWAInstallButton() {
+export function PWAInstallButton({ lang = 'id' }: { lang?: AppLang }) {
   const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) {
     return null;
   }
+
+  const isEn = lang === 'en';
 
   const handleClick = () => {
     if (isInstallable) {
@@ -30,7 +33,7 @@ export function PWAInstallButton() {
         ) : (
           <Smartphone className="h-3.5 w-3.5 text-teal-700" />
         )}
-        <span>Install di HP</span>
+        <span>{isEn ? 'Install App' : 'Install di HP'}</span>
       </button>
 
       {showGuide && (
@@ -50,17 +53,19 @@ export function PWAInstallButton() {
                 />
                 <div>
                   <h3 id="pwa-guide-title" className="font-display text-base font-bold text-slate-900">
-                    Install Dinaya Kas di HP
+                    {isEn ? 'Install Dinaya Kas on Mobile' : 'Install Dinaya Kas di HP'}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Akses cepat seperti aplikasi dari layar utama Android & iPhone.
+                    {isEn
+                      ? 'Quick app-like access from your Android or iPhone home screen.'
+                      : 'Akses cepat seperti aplikasi dari layar utama Android & iPhone.'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                aria-label="Tutup"
+                aria-label={isEn ? 'Close' : 'Tutup'}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -71,27 +76,44 @@ export function PWAInstallButton() {
               {(!isAndroid || isIOS) && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <div className="font-display text-xs font-bold text-slate-900">
-                    Untuk iPhone / iPad (Safari)
+                    {isEn ? 'For iPhone / iPad (Safari)' : 'Untuk iPhone / iPad (Safari)'}
                   </div>
-                  <ol className="mt-2 list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-600">
-                    <li>Buka halaman ini menggunakan browser <strong>Safari</strong>.</li>
-                    <li>Ketuk ikon <strong>Bagikan (Share)</strong> di bilah bawah/atas Safari.</li>
-                    <li>Gulir ke bawah lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>
-                    <li>Ketuk <strong>Tambah</strong>, ikon Dinaya Garden City akan muncul di layar utama.</li>
-                  </ol>
+                  {isEn ? (
+                    <ol className="mt-2 list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-600">
+                      <li>Open this page in the <strong>Safari</strong> browser.</li>
+                      <li>Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.</li>
+                      <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+                      <li>Tap <strong>Add</strong> — the Dinaya Garden City icon will appear on your home screen.</li>
+                    </ol>
+                  ) : (
+                    <ol className="mt-2 list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-600">
+                      <li>Buka halaman ini menggunakan browser <strong>Safari</strong>.</li>
+                      <li>Ketuk ikon <strong>Bagikan (Share)</strong> di bilah bawah/atas Safari.</li>
+                      <li>Gulir ke bawah lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>
+                      <li>Ketuk <strong>Tambah</strong>, ikon Dinaya Garden City akan muncul di layar utama.</li>
+                    </ol>
+                  )}
                 </div>
               )}
 
               {(!isIOS || isAndroid) && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <div className="font-display text-xs font-bold text-slate-900">
-                    Untuk Android (Chrome)
+                    {isEn ? 'For Android (Chrome)' : 'Untuk Android (Chrome)'}
                   </div>
-                  <ol className="mt-2 list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-600">
-                    <li>Buka halaman ini menggunakan browser <strong>Google Chrome</strong>.</li>
-                    <li>Ketuk menu titik tiga <strong>⋮</strong> di pojok kanan atas Chrome.</li>
-                    <li>Pilih <strong>Instal aplikasi</strong> atau <strong>Tambahkan ke layar utama</strong>.</li>
-                  </ol>
+                  {isEn ? (
+                    <ol className="mt-2 list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-600">
+                      <li>Open this page using <strong>Google Chrome</strong>.</li>
+                      <li>Tap the three-dots menu <strong>⋮</strong> at the top-right corner.</li>
+                      <li>Select <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+                    </ol>
+                  ) : (
+                    <ol className="mt-2 list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-600">
+                      <li>Buka halaman ini menggunakan browser <strong>Google Chrome</strong>.</li>
+                      <li>Ketuk menu titik tiga <strong>⋮</strong> di pojok kanan atas Chrome.</li>
+                      <li>Pilih <strong>Instal aplikasi</strong> atau <strong>Tambahkan ke layar utama</strong>.</li>
+                    </ol>
+                  )}
                 </div>
               )}
             </div>
@@ -101,7 +123,7 @@ export function PWAInstallButton() {
               onClick={() => setShowGuide(false)}
               className="mt-5 min-h-[46px] w-full rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
-              Mengerti
+              {isEn ? 'Got It' : 'Mengerti'}
             </button>
           </div>
         </div>
@@ -110,7 +132,7 @@ export function PWAInstallButton() {
   );
 }
 
-export function OfflineIndicator() {
+export function OfflineIndicator({ lang = 'id' }: { lang?: AppLang }) {
   const isOnline = useOnlineStatus();
 
   if (isOnline) return null;
@@ -118,7 +140,11 @@ export function OfflineIndicator() {
   return (
     <div className="fixed bottom-18 left-4 right-4 z-50 flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg sm:bottom-4 sm:right-auto">
       <WifiOff className="h-4 w-4 shrink-0" />
-      <span>Mode Offline — Menampilkan data terakhir yang tersimpan</span>
+      <span>
+        {lang === 'en'
+          ? 'Offline Mode — Showing last saved data'
+          : 'Mode Offline — Menampilkan data terakhir yang tersimpan'}
+      </span>
     </div>
   );
 }

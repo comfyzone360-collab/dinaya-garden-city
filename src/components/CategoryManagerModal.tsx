@@ -1,5 +1,7 @@
 import { Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { AppLang } from '../lib/format.ts';
+import { translateCategory } from '../lib/i18n.ts';
 import type { TransactionType } from '../types.ts';
 
 interface CategoryManagerModalProps {
@@ -7,6 +9,7 @@ interface CategoryManagerModalProps {
   initialType: TransactionType;
   kasMasukCategories: string[];
   kasKeluarCategories: string[];
+  lang: AppLang;
   onClose: () => void;
   onSaveCategories: (
     nextMasuk: string[],
@@ -19,9 +22,11 @@ export function CategoryManagerModal({
   initialType,
   kasMasukCategories,
   kasKeluarCategories,
+  lang,
   onClose,
   onSaveCategories,
 }: CategoryManagerModalProps) {
+  const isEn = lang === 'en';
   const [tab, setTab] = useState<TransactionType>(initialType);
   const [masukList, setMasukList] = useState<string[]>(kasMasukCategories);
   const [keluarList, setKeluarList] = useState<string[]>(kasKeluarCategories);
@@ -72,13 +77,13 @@ export function CategoryManagerModal({
         <div className="flex items-start justify-between border-b border-slate-200 pb-4">
           <div>
             <h2 id="cat-modal-title" className="font-display text-lg font-bold text-slate-900">
-              Kelola Kategori Kas
+              {isEn ? 'Manage Cash Categories' : 'Kelola Kategori Kas'}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -93,7 +98,7 @@ export function CategoryManagerModal({
               tab === 'masuk' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
             }`}
           >
-            Kategori Kas Masuk
+            {isEn ? 'Inflow Categories' : 'Kategori Kas Masuk'}
           </button>
           <button
             type="button"
@@ -102,7 +107,7 @@ export function CategoryManagerModal({
               tab === 'keluar' ? 'bg-white text-red-700 shadow-xs' : 'text-slate-600'
             }`}
           >
-            Kategori Kas Keluar
+            {isEn ? 'Outflow Categories' : 'Kategori Kas Keluar'}
           </button>
         </div>
 
@@ -111,7 +116,7 @@ export function CategoryManagerModal({
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Ketik nama kategori baru..."
+            placeholder={isEn ? 'Enter new category name...' : 'Ketik nama kategori baru...'}
             className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
           />
           <button
@@ -119,19 +124,19 @@ export function CategoryManagerModal({
             className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            <span>Tambah</span>
+            <span>{isEn ? 'Add' : 'Tambah'}</span>
           </button>
         </form>
 
         <div className="mt-4 max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
           {activeList.map((cat) => (
             <div key={cat} className="flex items-center justify-between px-3.5 py-2.5 text-sm">
-              <span className="text-slate-800">{cat}</span>
+              <span className="text-slate-800">{translateCategory(cat, lang)}</span>
               <button
                 type="button"
                 onClick={() => handleRemove(cat)}
                 disabled={activeList.length <= 1}
-                aria-label={`Hapus kategori ${cat}`}
+                aria-label={isEn ? `Delete category ${cat}` : `Hapus kategori ${cat}`}
                 className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
@@ -146,14 +151,14 @@ export function CategoryManagerModal({
             onClick={onClose}
             className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
-            Batal
+            {isEn ? 'Cancel' : 'Batal'}
           </button>
           <button
             type="button"
             onClick={() => onSaveCategories(masukList, keluarList)}
             className="min-h-[44px] rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 cursor-pointer"
           >
-            Simpan Daftar Kategori
+            {isEn ? 'Save Category List' : 'Simpan Daftar Kategori'}
           </button>
         </div>
       </div>

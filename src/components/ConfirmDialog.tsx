@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
+import type { AppLang } from '../lib/format.ts';
 
 export interface ConfirmDialogState {
   open: boolean;
@@ -13,13 +14,15 @@ export interface ConfirmDialogState {
 
 interface ConfirmDialogProps {
   state: ConfirmDialogState | null;
+  lang: AppLang;
   onClose: () => void;
 }
 
-export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
+export function ConfirmDialog({ state, lang, onClose }: ConfirmDialogProps) {
   if (!state || !state.open) return null;
 
   const isDanger = state.tone === 'danger';
+  const isEn = lang === 'en';
 
   return (
     <div
@@ -58,7 +61,7 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
             type="button"
             onClick={onClose}
             disabled={state.busy}
-            aria-label="Tutup dialog"
+            aria-label={isEn ? 'Close dialog' : 'Tutup dialog'}
             className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -82,7 +85,7 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
             disabled={state.busy}
             className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Batal
+            {isEn ? 'Cancel' : 'Batal'}
           </button>
           <button
             type="button"
@@ -94,7 +97,7 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
                 : 'bg-teal-700 hover:bg-teal-800'
             }`}
           >
-            {state.busy ? 'Memproses...' : state.confirmLabel}
+            {state.busy ? (isEn ? 'Processing...' : 'Memproses...') : state.confirmLabel}
           </button>
         </div>
       </div>
