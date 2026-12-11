@@ -828,26 +828,25 @@ async function callAppsScript(
 export async function pushStoreToAppsScript(
   appsScriptUrl: string,
   store: PersistedStore,
-  timeoutMs?: number,
+  timeoutMs = 20000,
 ): Promise<{
   spreadsheetId: string;
   spreadsheetUrl: string;
   title: string;
   syncedAt: string;
 }> {
-  const result = await callAppsScript(
-    appsScriptUrl,
-    'sync_all',
-    {
-      residents: store.residents,
-      duesPayments: store.duesPayments,
-      transactions: store.transactions,
-      settings: store.settings,
-      auditLogs: store.auditLogs,
-      adminUsers: store.adminUsers ?? [],
-    },
-    timeoutMs,
-  );
+  const payload: Record<string, unknown> = {
+    residents: store.residents,
+    duesPayments: store.duesPayments,
+    transactions: store.transactions,
+    settings: store.settings,
+    auditLogs: store.auditLogs,
+  };
+  if (Array.isArray(store.adminUsers) && store.adminUsers.length > 0) {
+    payload.adminUsers = store.adminUsers;
+  }
+
+  const result = await callAppsScript(appsScriptUrl, 'sync_all', payload, timeoutMs);
 
   return {
     spreadsheetId: result.spreadsheetId || store.spreadsheet?.spreadsheetId || '',
@@ -857,10 +856,25 @@ export async function pushStoreToAppsScript(
   };
 }
 
+export async function pushAdminUsersToAppsScript(
+  appsScriptUrl: string,
+  adminUsers: AdminUserRecord[],
+  auditLogs: AuditLogEntry[],
+  timeoutMs = 15000,
+): Promise<string> {
+  const result = await callAppsScript(
+    appsScriptUrl,
+    'sync_users',
+    { adminUsers, auditLogs },
+    timeoutMs,
+  );
+  return result.syncedAt || new Date().toISOString();
+}
+
 export async function pullStoreFromAppsScript(
   appsScriptUrl: string,
   fallbackStore: PersistedStore,
-  timeoutMs?: number,
+  timeoutMs = 15000,
 ): Promise<{
   spreadsheetId: string;
   spreadsheetUrl: string;
@@ -918,16 +932,27 @@ export async function pullStoreFromAppsScript(
   };
 }
 
+export async function fetchAdminUsersFromAppsScript(
+  appsScriptUrl: string,
+  timeoutMs = 15000,
+): Promise<{ ok: true; users: AdminUserRecord[] } | { ok: false }> {
+  if (!isValidAppsScriptUrl(appsScriptUrl)) return { ok: false };
+  try {
+    const result = await callAppsScript(appsScriptUrl, 'pull_full', undefined, timeoutMs);
+    return {
+      ok: true,
+      users: normalizeAdminUsersList(result.data?.adminUsers),
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function hydrateAdminUsersFromAppsScript(
   appsScriptUrl: string,
 ): Promise<AdminUserRecord[]> {
-  if (!isValidAppsScriptUrl(appsScriptUrl)) return [];
-  try {
-    const result = await callAppsScript(appsScriptUrl, 'pull_full', undefined, 4000);
-    return normalizeAdminUsersList(result.data?.adminUsers);
-  } catch {
-    return [];
-  }
+  const res = await fetchAdminUsersFromAppsScript(appsScriptUrl, 15000);
+  return res.ok ? res.users : [];
 }
 
 export async function syncStateWithAppsScriptIfDue(
@@ -951,18 +976,18 @@ export async function syncStateWithAppsScriptIfDue(
 
   try {
     if (!force && store.spreadsheet.hasPendingSync) {
-      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 6500);
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 20000);
       store.spreadsheet.lastSyncedAt = pushed.syncedAt;
       store.spreadsheet.lastSyncError = '';
       store.spreadsheet.hasPendingSync = false;
       return true;
     }
 
-    const pulled = await pullStoreFromAppsScript(appsScriptUrl, store, 4500);
+    const pulled = await pullStoreFromAppsScript(appsScriptUrl, store, 15000);
 
     // If Data_Warga tab in Google Sheets is still empty while we have residents, seed all tabs to Google Sheets
     if (pulled.sheetResidentsCount === 0 && store.residents.length > 0) {
-      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 7500);
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 20000);
       store.spreadsheet.lastSyncedAt = pushed.syncedAt;
       store.spreadsheet.lastSyncError = '';
       store.spreadsheet.hasPendingSync = false;
@@ -978,6 +1003,9 @@ export async function syncStateWithAppsScriptIfDue(
     }
     if (pulled.adminUsers.length > 0) {
       store.adminUsers = pulled.adminUsers;
+    } else if ((store.adminUsers ?? []).length > 0) {
+      // Restore Akun_Pengurus in Google Sheets if local store has users and Sheet tab was blank
+      await pushAdminUsersToAppsScript(appsScriptUrl, store.adminUsers ?? [], store.auditLogs, 15000);
     }
     store.spreadsheet.lastSyncedAt = pulled.syncedAt;
     store.spreadsheet.lastSyncError = '';

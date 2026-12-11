@@ -2,9 +2,10 @@ import {
   createDinayaSpreadsheet,
   ensureSpreadsheetTabs,
   extractSpreadsheetId,
-  hydrateAdminUsersFromAppsScript,
+  fetchAdminUsersFromAppsScript,
   isValidAppsScriptUrl,
   pullStoreFromAppsScript,
+  pushAdminUsersToAppsScript,
   pushStoreToAppsScript,
   readStoreFromSheet,
   syncStateWithAppsScriptIfDue,
@@ -332,7 +333,7 @@ async function syncStoreSafely(
   const appsScriptUrl = store.spreadsheet.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
   if (isValidAppsScriptUrl(appsScriptUrl)) {
     try {
-      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 8000);
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 20000);
       store.spreadsheet.lastSyncedAt = pushed.syncedAt;
       store.spreadsheet.lastSyncError = '';
       store.spreadsheet.hasPendingSync = false;
@@ -345,14 +346,80 @@ async function syncStoreSafely(
   }
 }
 
-async function hydrateAdminUsersIfEmpty(store: PersistedStore): Promise<boolean> {
-  if ((store.adminUsers ?? []).length > 0) return false;
+async function syncUsersSafely(
+  store: PersistedStore,
+  directWriter: (spreadsheetId: string) => Promise<void>,
+  token?: string,
+): Promise<void> {
+  if (!store.spreadsheet) return;
+  try {
+    if (token && !token.startsWith('dny.') && store.spreadsheet.spreadsheetId) {
+      await directWriter(store.spreadsheet.spreadsheetId);
+      store.spreadsheet.lastSyncedAt = new Date().toISOString();
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
+      return;
+    }
+  } catch (err) {
+    console.warn('[sheets-sync] Direct user sync skipped:', err instanceof Error ? err.message : err);
+  }
+
+  const appsScriptUrl = store.spreadsheet.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
+  if (isValidAppsScriptUrl(appsScriptUrl)) {
+    try {
+      const syncedAt = await pushAdminUsersToAppsScript(
+        appsScriptUrl,
+        store.adminUsers ?? [],
+        store.auditLogs,
+        15000,
+      );
+      store.spreadsheet.lastSyncedAt = syncedAt;
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      store.spreadsheet.lastSyncError = msg;
+      store.spreadsheet.hasPendingSync = true;
+      console.warn('[sheets-sync] Apps Script user sync skipped:', msg);
+    }
+  }
+}
+
+async function syncAdminUsersFromSheet(
+  store: PersistedStore,
+  forceRefresh = false,
+): Promise<boolean> {
+  if (!forceRefresh && (store.adminUsers ?? []).length > 0) return false;
   const appsScriptUrl = store.spreadsheet?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
   if (!isValidAppsScriptUrl(appsScriptUrl)) return false;
-  const remoteUsers = await hydrateAdminUsersFromAppsScript(appsScriptUrl);
-  if (remoteUsers.length === 0) return false;
-  store.adminUsers = remoteUsers;
-  return true;
+
+  const remote = await fetchAdminUsersFromAppsScript(appsScriptUrl, 15000);
+  if (!remote.ok || remote.users.length === 0) return false;
+
+  if (!store.spreadsheet?.hasPendingSync) {
+    store.adminUsers = remote.users;
+    if (store.spreadsheet) {
+      store.spreadsheet.lastSyncError = '';
+    }
+    return true;
+  }
+
+  const existing = [...(store.adminUsers ?? [])];
+  let changed = false;
+  for (const u of remote.users) {
+    if (!existing.some((e) => e.username === u.username)) {
+      existing.push(u);
+      changed = true;
+    }
+  }
+  if (changed) {
+    store.adminUsers = existing;
+  }
+  return changed;
+}
+
+async function hydrateAdminUsersIfEmpty(store: PersistedStore): Promise<boolean> {
+  return syncAdminUsersFromSheet(store, false);
 }
 
 export default {
@@ -482,7 +549,7 @@ export default {
         summary: `Membuat akun admin pertama (${username})`,
         details: `Nama tampilan: ${displayName} · Peran: admin`,
       });
-      await syncStoreSafely(
+      await syncUsersSafely(
         store,
         (spreadsheetId) =>
           writeAdminUsersTabToSheet(
@@ -539,10 +606,9 @@ export default {
         });
       }
 
-      if ((store.adminUsers ?? []).length === 0) {
-        if (await hydrateAdminUsersIfEmpty(store)) {
-          await saveKvStore(env, store);
-        }
+      // Always check latest Akun_Pengurus from Google Sheets so logins stay authoritative
+      if (await syncAdminUsersFromSheet(store, true)) {
+        await saveKvStore(env, store);
       }
 
       const found = (store.adminUsers ?? []).find((u) => u.username === username);
@@ -578,6 +644,9 @@ export default {
     if (pathname === '/api/auth/users' && method === 'GET') {
       const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
+      if (await syncAdminUsersFromSheet(store, true)) {
+        await saveKvStore(env, store);
+      }
       const envAdmin = getEnvAdminCredentials(env);
       return jsonResponse({
         users: toPublicAdminUsers(store.adminUsers ?? []),
@@ -638,7 +707,7 @@ export default {
         summary: `Menambah akun ${role} (${username})`,
         details: `Nama: ${displayName} · Peran: ${role}`,
       });
-      await syncStoreSafely(
+      await syncUsersSafely(
         store,
         (spreadsheetId) =>
           writeAdminUsersTabToSheet(
@@ -692,7 +761,7 @@ export default {
         summary: `Memperbarui password akun (${targetUsername})`,
         details: 'Password diperbarui oleh admin',
       });
-      await syncStoreSafely(
+      await syncUsersSafely(
         store,
         (spreadsheetId) =>
           writeAdminUsersTabToSheet(
@@ -747,7 +816,7 @@ export default {
         summary: `Mengubah peran akun (${targetUsername}) menjadi ${nextRole}`,
         details: `Peran baru: ${nextRole}`,
       });
-      await syncStoreSafely(
+      await syncUsersSafely(
         store,
         (spreadsheetId) =>
           writeAdminUsersTabToSheet(
@@ -786,7 +855,7 @@ export default {
         summary: `Menghapus akun (${targetUsername})`,
         details: 'Akses login dicabut oleh admin',
       });
-      await syncStoreSafely(
+      await syncUsersSafely(
         store,
         (spreadsheetId) =>
           writeAdminUsersTabToSheet(
@@ -804,6 +873,9 @@ export default {
     if (pathname === '/api/pengurus/meta' && method === 'GET') {
       const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
+      if (auth.user.role === 'admin' && (await syncAdminUsersFromSheet(store, true))) {
+        await saveKvStore(env, store);
+      }
       const envAdmin = getEnvAdminCredentials(env);
       return jsonResponse({
         role: auth.user.role,
