@@ -45,13 +45,13 @@ export function DuesDefaultModal({
       aria-modal="true"
       aria-labelledby="dues-default-title"
     >
-      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-md overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
+      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
               <Settings2 className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 id="dues-default-title" className="font-display text-lg font-bold text-slate-900">
                 {isEn ? 'Set Default Monthly Dues' : 'Atur Default Iuran Bulanan'}
               </h2>
@@ -66,7 +66,7 @@ export function DuesDefaultModal({
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'Tutup'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -109,18 +109,18 @@ export function DuesDefaultModal({
             })}
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              className="flex-1 sm:flex-initial min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
               {isEn ? 'Cancel' : 'Batal'}
             </button>
             <button
               type="submit"
               disabled={parsedAmount <= 0}
-              className="min-h-[44px] rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="flex-1 sm:flex-initial min-h-[44px] rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               {isEn ? 'Save Default' : 'Simpan Default'}
             </button>

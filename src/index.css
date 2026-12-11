@@ -7,10 +7,17 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
-  body {
+  html, body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  input, select, textarea {
+    max-width: 100%;
+    min-width: 0;
   }
 
   h1, h2, h3, h4, .font-display {

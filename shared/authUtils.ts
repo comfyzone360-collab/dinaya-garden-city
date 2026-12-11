@@ -66,6 +66,15 @@ export function isValidUsername(username: string): boolean {
   return /^[a-z0-9._@-]{3,80}$/.test(username);
 }
 
+export type AuthRole = 'admin' | 'pengurus';
+
+export function normalizeUserRole(raw: unknown, fallback: AuthRole = 'pengurus'): AuthRole {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'admin') return 'admin';
+  if (val === 'pengurus') return 'pengurus';
+  return fallback;
+}
+
 export async function hashPassword(
   password: string,
 ): Promise<{ saltHex: string; hashHex: string }> {
@@ -126,6 +135,7 @@ export async function verifyPassword(
 export interface SessionTokenPayload {
   username: string;
   displayName: string;
+  role?: AuthRole;
   exp: number;
 }
 
@@ -185,6 +195,7 @@ export async function verifySessionToken(
     return {
       username: parsed.username,
       displayName: parsed.displayName,
+      role: parsed.role === 'admin' || parsed.role === 'pengurus' ? parsed.role : undefined,
       exp: parsed.exp,
     };
   } catch {

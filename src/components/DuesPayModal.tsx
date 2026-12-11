@@ -118,13 +118,13 @@ export function DuesPayModal({
       aria-modal="true"
       aria-labelledby="dues-pay-title"
     >
-      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-lg overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
-        <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-          <div>
+      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-lg overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="min-w-0">
             <h2 id="dues-pay-title" className="font-display text-lg font-bold text-slate-900">
               {isEn ? 'Pay Resident Dues' : 'Bayar Iuran Warga'}
             </h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 break-words">
               Unit <span className="font-mono-tabular font-semibold text-slate-800">{resident.id}</span> ·{' '}
               {resident.namaPengontrak || resident.namaKonsumen}
             </p>
@@ -221,8 +221,8 @@ export function DuesPayModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="min-w-0">
               <label className="block text-xs font-medium text-slate-700">
                 {isEn ? 'Payment Date' : 'Tanggal Bayar'}
               </label>
@@ -231,10 +231,10 @@ export function DuesPayModal({
                 value={paidAt}
                 onChange={(e) => setPaidAt(e.target.value)}
                 required
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+                className="mt-1 min-h-[44px] w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-medium text-slate-700">
                 {isEn ? 'Payment Method' : 'Metode Bayar'}
               </label>
@@ -250,8 +250,8 @@ export function DuesPayModal({
           </div>
 
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-medium text-slate-700">
                   {isEn ? 'Dues per Month (Rp)' : 'Iuran per Bulan (Rp)'}
                 </label>
@@ -265,13 +265,13 @@ export function DuesPayModal({
                   className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
                 />
               </div>
-              <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 flex flex-col justify-center">
+              <div className="min-w-0 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 flex flex-col justify-center">
                 <span className="text-[11px] font-medium text-teal-800">
                   {isEn
                     ? `Total (${selectedPeriods.length} ${selectedPeriods.length === 1 ? 'month' : 'months'})`
                     : `Total (${selectedPeriods.length} bulan)`}
                 </span>
-                <span className="font-mono-tabular text-base font-bold text-teal-900">
+                <span className="font-mono-tabular text-base font-bold text-teal-900 truncate">
                   {formatRupiah(totalAmount)}
                 </span>
               </div>
@@ -313,18 +313,18 @@ export function DuesPayModal({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              className="flex-1 sm:flex-initial min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
               {isEn ? 'Cancel' : 'Batal'}
             </button>
             <button
               type="submit"
               disabled={selectedPeriods.length === 0 || parsedPerMonth <= 0}
-              className="min-h-[44px] rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="flex-1 sm:flex-initial min-h-[44px] rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               {isEn
                 ? `Pay ${selectedPeriods.length} ${selectedPeriods.length === 1 ? 'Month' : 'Months'}`

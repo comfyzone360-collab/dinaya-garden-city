@@ -87,9 +87,9 @@ export function ResidentModal({
       aria-modal="true"
       aria-labelledby="resident-modal-title"
     >
-      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-xl overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
-        <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-          <div>
+      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-xl overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
+        <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-4">
+          <div className="min-w-0">
             <h2 id="resident-modal-title" className="font-display text-lg font-bold text-slate-900">
               {mode === 'create'
                 ? isEn
@@ -104,7 +104,7 @@ export function ResidentModal({
                     : `Kartu Iuran Unit ${resident?.id ?? ''}`}
             </h2>
             {resident && mode !== 'create' && (
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-500 break-words">
                 {isEn ? 'Owner' : 'Pemilik'}: {resident.namaKonsumen}
                 {resident.namaPasangan
                   ? ` · ${isEn ? 'Spouse' : 'Pasangan'}: ${resident.namaPasangan}`
@@ -116,7 +116,7 @@ export function ResidentModal({
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'Tutup'}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -124,12 +124,12 @@ export function ResidentModal({
 
         {mode === 'view' && resident ? (
           <div className="mt-5 space-y-5">
-            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
+              <div className="min-w-0">
                 <div className="text-slate-500">
                   {isEn ? 'Occupancy Status' : 'Status Hunian'}
                 </div>
-                <div className="mt-0.5 font-semibold text-slate-900">
+                <div className="mt-0.5 font-semibold text-slate-900 break-words">
                   {translateHouseStatus(resident.statusRumah, lang)}
                 </div>
               </div>
@@ -203,12 +203,12 @@ export function ResidentModal({
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
               {isPengurus ? (
                 <button
                   type="button"
                   onClick={() => setMode('edit')}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
                 >
                   {isEn ? 'Edit Resident' : 'Edit Data Warga'}
                 </button>
@@ -218,7 +218,7 @@ export function ResidentModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
               >
                 {isEn ? 'Close' : 'Tutup'}
               </button>
@@ -351,17 +351,17 @@ export function ResidentModal({
               </span>
             </label>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="flex-1 sm:flex-initial min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 {isEn ? 'Cancel' : 'Batal'}
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 cursor-pointer"
+                className="flex-1 sm:flex-initial min-h-[44px] rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 cursor-pointer"
               >
                 {isEn ? 'Save Resident' : 'Simpan Data Warga'}
               </button>

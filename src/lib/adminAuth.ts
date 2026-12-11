@@ -1,8 +1,9 @@
-import type { PublicAdminUser, PublicAppState } from '../types.ts';
+import type { PublicAdminUser, PublicAppState, UserRole } from '../types.ts';
 
 export interface AdminSessionUser {
   username: string;
   displayName: string;
+  role: UserRole;
 }
 
 export interface AuthStatusResponse {

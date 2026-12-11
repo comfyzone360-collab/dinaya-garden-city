@@ -43,15 +43,15 @@ export function PWAInstallButton({ lang = 'id' }: { lang?: AppLang }) {
           aria-modal="true"
           aria-labelledby="pwa-guide-title"
         >
-          <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-md overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <img
                   src="/logo-dinaya.png"
                   alt="Logo Dinaya Garden City"
-                  className="h-11 w-11 rounded-xl object-cover"
+                  className="h-11 w-11 shrink-0 rounded-xl object-cover"
                 />
-                <div>
+                <div className="min-w-0">
                   <h3 id="pwa-guide-title" className="font-display text-base font-bold text-slate-900">
                     {isEn ? 'Install Dinaya Kas on Mobile' : 'Install Dinaya Kas di HP'}
                   </h3>
@@ -66,7 +66,7 @@ export function PWAInstallButton({ lang = 'id' }: { lang?: AppLang }) {
                 type="button"
                 onClick={() => setShowGuide(false)}
                 aria-label={isEn ? 'Close' : 'Tutup'}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>

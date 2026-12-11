@@ -11,6 +11,7 @@ import {
   type PublicAppState,
   type Resident,
   type SpreadsheetConfig,
+  type UserRole,
 } from '../src/types.ts';
 
 export interface PersistedStore {
@@ -90,13 +91,18 @@ export function normalizeLoadedStore(
     : fallback.spreadsheet;
 
   const adminUsers: AdminUserRecord[] = Array.isArray(parsed.adminUsers)
-    ? parsed.adminUsers.filter(
-        (u): u is AdminUserRecord =>
-          Boolean(u) &&
-          typeof u.username === 'string' &&
-          typeof u.passwordHash === 'string' &&
-          typeof u.salt === 'string',
-      )
+    ? parsed.adminUsers
+        .filter(
+          (u): u is AdminUserRecord =>
+            Boolean(u) &&
+            typeof u.username === 'string' &&
+            typeof u.passwordHash === 'string' &&
+            typeof u.salt === 'string',
+        )
+        .map((u) => ({
+          ...u,
+          role: u.role === 'pengurus' ? 'pengurus' : 'admin',
+        }))
     : [];
 
   return {
@@ -145,6 +151,7 @@ export function toClientState(
   store: PersistedStore,
   isPengurus: boolean,
   pengurusEmail: string | null,
+  pengurusRole: UserRole | null = null,
 ): PublicAppState {
   const sanitizedResidents: Resident[] = store.residents.map((r) =>
     isPengurus
@@ -174,9 +181,10 @@ export function toClientState(
       title: '',
       lastSyncedAt: store.spreadsheet?.lastSyncedAt ?? '',
       linkedByEmail: '',
-      lastSyncError: isPengurus ? (store.spreadsheet?.lastSyncError ?? '') : '',
+      lastSyncError: '',
     },
     isPengurus,
     pengurusEmail,
+    pengurusRole: isPengurus ? (pengurusRole ?? 'admin') : null,
   };
 }

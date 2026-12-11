@@ -164,13 +164,13 @@ export function DuesNotificationModal({
     >
       <div className="flex max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white shadow-xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
               <Bell className="h-5 w-5" />
             </div>
-            <div>
-              <h2 id="notif-modal-title" className="font-display text-lg font-bold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="notif-modal-title" className="font-display text-base sm:text-lg font-bold text-slate-900">
                 {isEn ? 'Dues & Arrears Notifications' : 'Notifikasi Iuran & Tunggakan'}
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
@@ -195,42 +195,42 @@ export function DuesNotificationModal({
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'Tutup'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Filter & Controls */}
-        <div className="space-y-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3.5 sm:px-6">
+        <div className="space-y-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3.5 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex w-full sm:w-auto rounded-lg bg-slate-200/70 p-1">
+            <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto rounded-lg bg-slate-200/70 p-1">
               <button
                 type="button"
                 onClick={() => setTab('nunggak')}
-                className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`min-w-0 min-h-[38px] rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold leading-tight text-center cursor-pointer ${
                   tab === 'nunggak'
                     ? 'bg-white text-red-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {isEn ? `Overdue > 1 Mo (${overdueMoreThanOne.length})` : `Nunggak > 1 Bln (${overdueMoreThanOne.length})`}
+                {isEn ? `Overdue (${overdueMoreThanOne.length})` : `Nunggak >1 Bln (${overdueMoreThanOne.length})`}
               </button>
               <button
                 type="button"
                 onClick={() => setTab('belum')}
-                className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`min-w-0 min-h-[38px] rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold leading-tight text-center cursor-pointer ${
                   tab === 'belum'
                     ? 'bg-white text-amber-800 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {isEn ? `Unpaid (${unpaidCurrentOnly.length})` : `Belum Bayar (${unpaidCurrentOnly.length})`}
+                {isEn ? `Unpaid (${unpaidCurrentOnly.length})` : `Belum (${unpaidCurrentOnly.length})`}
               </button>
               <button
                 type="button"
                 onClick={() => setTab('semua')}
-                className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`min-w-0 min-h-[38px] rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold leading-tight text-center cursor-pointer ${
                   tab === 'semua'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -254,12 +254,12 @@ export function DuesNotificationModal({
             <p className="text-xs font-medium text-teal-800">{browserNotifStatus}</p>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
             <select
               value={blockFilter}
               onChange={(e) => setBlockFilter(e.target.value)}
               aria-label={isEn ? 'Filter Block' : 'Filter Blok'}
-              className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
+              className="min-h-[40px] w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
             >
               <option value="SEMUA">{isEn ? 'All Blocks' : 'Semua Blok'}</option>
               {blocks.map((b) => (
@@ -269,7 +269,7 @@ export function DuesNotificationModal({
               ))}
             </select>
 
-            <div className="relative flex-1 min-w-[180px]">
+            <div className="relative w-full sm:flex-1 min-w-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -315,7 +315,7 @@ export function DuesNotificationModal({
               return (
                 <div
                   key={resident.id}
-                  className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+                  className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">

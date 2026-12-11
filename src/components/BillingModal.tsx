@@ -40,9 +40,9 @@ export function BillingModal({ open, payload, lang, onClose }: BillingModalProps
       aria-modal="true"
       aria-labelledby="billing-modal-title"
     >
-      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-md overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
+      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
-          <div>
+          <div className="min-w-0">
             <h2 id="billing-modal-title" className="font-display text-lg font-bold text-slate-900">
               {isEn
                 ? kind === 'receipt'
@@ -52,7 +52,7 @@ export function BillingModal({ open, payload, lang, onClose }: BillingModalProps
                   ? 'Bukti Bayar Iuran (Kuitansi)'
                   : 'Billing Tagihan Iuran'}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500 break-all">
               No. {receiptNo} · Unit {resident.id}
             </p>
           </div>
@@ -60,7 +60,7 @@ export function BillingModal({ open, payload, lang, onClose }: BillingModalProps
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'Tutup'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -68,18 +68,18 @@ export function BillingModal({ open, payload, lang, onClose }: BillingModalProps
 
         {/* Receipt Preview Card */}
         <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-          <div className="flex items-center justify-between bg-[#122320] px-4 py-3 text-white">
-            <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-between gap-2 bg-[#122320] px-4 py-3 text-white">
+            <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src="/logo-dinaya.png"
                 alt="Logo Dinaya Garden City"
-                className="h-9 w-9 rounded-md object-cover border border-[#C6A562]/40"
+                className="h-9 w-9 shrink-0 rounded-md object-cover border border-[#C6A562]/40"
               />
-              <div>
-                <div className="font-display text-xs font-bold tracking-wide text-[#C6A562]">
+              <div className="min-w-0">
+                <div className="font-display text-xs font-bold tracking-wide text-[#C6A562] truncate">
                   {settings.communityName.toUpperCase()}
                 </div>
-                <div className="text-[11px] text-slate-300">
+                <div className="text-[11px] text-slate-300 truncate">
                   {isEn
                     ? kind === 'receipt'
                       ? 'Official Paid Receipt'
@@ -90,24 +90,24 @@ export function BillingModal({ open, payload, lang, onClose }: BillingModalProps
                 </div>
               </div>
             </div>
-            <span className="font-mono-tabular text-[11px] font-semibold text-slate-200">
+            <span className="font-mono-tabular text-[11px] font-semibold text-slate-200 shrink-0">
               {resident.id}
             </span>
           </div>
 
           <div className="p-4 space-y-3 text-xs">
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500">{isEn ? 'Resident Name' : 'Nama Warga'}</span>
-              <span className="text-right font-semibold text-slate-900">
+              <span className="text-slate-500 shrink-0">{isEn ? 'Resident Name' : 'Nama Warga'}</span>
+              <span className="min-w-0 text-right font-semibold text-slate-900 break-words">
                 {resident.namaPengontrak || resident.namaKonsumen}
               </span>
             </div>
             {kind === 'receipt' && (
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500">
+                <span className="text-slate-500 shrink-0">
                   {isEn ? 'Paid Date & Method' : 'Tgl Bayar & Metode'}
                 </span>
-                <span className="font-mono-tabular font-medium text-slate-800">
+                <span className="min-w-0 text-right font-mono-tabular font-medium text-slate-800 break-words">
                   {formatDateId(paidAt ?? '', lang)} ·{' '}
                   {translatePaymentMethod(method ?? 'Transfer', lang)}
                 </span>

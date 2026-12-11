@@ -28,6 +28,7 @@ import {
   generateRuntimeSecretHex,
   hashPassword,
   isValidUsername,
+  normalizeUserRole,
   normalizeUsername,
   signSessionToken,
   timingSafeEqualStrings,
@@ -41,6 +42,7 @@ import type {
   PaymentMethod,
   PublicAdminUser,
   Resident,
+  UserRole,
 } from '../src/types.ts';
 
 interface KVNamespace {
@@ -64,6 +66,7 @@ export interface Env {
 interface VerifiedAdminUser {
   email: string;
   name: string;
+  role: UserRole;
 }
 
 const KV_STORE_KEY = 'dinaya_store_v1';
@@ -95,6 +98,7 @@ function toPublicAdminUsers(users: AdminUserRecord[] = []): PublicAdminUser[] {
   return users.map((u) => ({
     username: u.username,
     displayName: u.displayName,
+    role: u.role === 'pengurus' ? 'pengurus' : 'admin',
     createdAt: u.createdAt,
   }));
 }
@@ -238,6 +242,7 @@ async function verifySessionBearerToken(
       user: {
         email: envAdmin.username,
         name: verified.displayName || envAdmin.username,
+        role: 'admin',
       },
     };
   }
@@ -252,6 +257,7 @@ async function verifySessionBearerToken(
     user: {
       email: matched.username,
       name: matched.displayName || matched.username,
+      role: matched.role === 'pengurus' ? 'pengurus' : 'admin',
     },
   };
 }
@@ -278,6 +284,31 @@ async function requirePengurus(
     };
   }
   return { ok: true, token: auth.token, user: auth.user };
+}
+
+async function requireAdmin(
+  request: Request,
+  store: PersistedStore,
+  env: Env,
+): Promise<
+  | { ok: true; token: string; user: VerifiedAdminUser }
+  | { ok: false; response: Response }
+> {
+  const auth = await requirePengurus(request, store, env);
+  if (!auth.ok) return auth;
+  if (auth.user.role !== 'admin') {
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error: 'Akses ditolak. Fitur ini hanya untuk Admin.',
+          code: 'ADMIN_REQUIRED',
+        },
+        403,
+      ),
+    };
+  }
+  return auth;
 }
 
 async function syncStoreSafely(
@@ -380,7 +411,8 @@ export default {
       const auth = await verifySessionBearerToken(request, store, env);
       const isPengurus = Boolean(auth);
       const pengurusEmail = auth?.user.email ?? null;
-      return jsonResponse(toClientState(store, isPengurus, pengurusEmail));
+      const pengurusRole = auth?.user.role ?? null;
+      return jsonResponse(toClientState(store, isPengurus, pengurusEmail, pengurusRole));
     }
 
     if (pathname === '/api/auth/status' && method === 'GET') {
@@ -437,6 +469,7 @@ export default {
         displayName,
         passwordHash: hashHex,
         salt: saltHex,
+        role: 'admin',
         createdAt: now,
         updatedAt: now,
       };
@@ -447,7 +480,7 @@ export default {
         action: 'tambah',
         targetId: username,
         summary: `Membuat akun admin pertama (${username})`,
-        details: `Nama tampilan: ${displayName}`,
+        details: `Nama tampilan: ${displayName} · Peran: admin`,
       });
       await syncStoreSafely(
         store,
@@ -463,13 +496,13 @@ export default {
       await saveKvStore(env, store);
 
       const token = await signSessionToken(
-        { username, displayName, exp: Date.now() + SESSION_TTL_MS },
+        { username, displayName, role: 'admin', exp: Date.now() + SESSION_TTL_MS },
         getSessionSecret(env),
       );
       return jsonResponse({
         token,
-        user: { username, displayName },
-        state: toClientState(store, true, username),
+        user: { username, displayName, role: 'admin' },
+        state: toClientState(store, true, username, 'admin'),
         adminUsers: toPublicAdminUsers(store.adminUsers),
       });
     }
@@ -494,14 +527,15 @@ export default {
           {
             username: envAdmin.username,
             displayName: envAdmin.username,
+            role: 'admin',
             exp: Date.now() + SESSION_TTL_MS,
           },
           getSessionSecret(env),
         );
         return jsonResponse({
           token,
-          user: { username: envAdmin.username, displayName: envAdmin.username },
-          state: toClientState(store, true, envAdmin.username),
+          user: { username: envAdmin.username, displayName: envAdmin.username, role: 'admin' },
+          state: toClientState(store, true, envAdmin.username, 'admin'),
         });
       }
 
@@ -520,23 +554,29 @@ export default {
         return jsonResponse({ error: 'Username atau password salah.' }, 401);
       }
 
+      const userRole: UserRole = found.role === 'pengurus' ? 'pengurus' : 'admin';
       const token = await signSessionToken(
         {
           username: found.username,
           displayName: found.displayName || found.username,
+          role: userRole,
           exp: Date.now() + SESSION_TTL_MS,
         },
         getSessionSecret(env),
       );
       return jsonResponse({
         token,
-        user: { username: found.username, displayName: found.displayName || found.username },
-        state: toClientState(store, true, found.username),
+        user: {
+          username: found.username,
+          displayName: found.displayName || found.username,
+          role: userRole,
+        },
+        state: toClientState(store, true, found.username, userRole),
       });
     }
 
     if (pathname === '/api/auth/users' && method === 'GET') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
       const envAdmin = getEnvAdminCredentials(env);
       return jsonResponse({
@@ -546,7 +586,7 @@ export default {
     }
 
     if (pathname === '/api/auth/users' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
       const parsed = await parseJsonBody(request);
       if (!parsed.ok) return parsed.response;
@@ -555,6 +595,7 @@ export default {
       const username = normalizeUsername(body.username);
       const displayName = cleanStr(body.displayName, 80) || username;
       const password = typeof body.password === 'string' ? body.password : '';
+      const role: UserRole = normalizeUserRole(body.role, 'pengurus');
       if (!isValidUsername(username)) {
         return jsonResponse(
           {
@@ -584,6 +625,7 @@ export default {
         displayName,
         passwordHash: hashHex,
         salt: saltHex,
+        role,
         createdAt: now,
         updatedAt: now,
       });
@@ -593,8 +635,8 @@ export default {
         entity: 'pengaturan',
         action: 'tambah',
         targetId: username,
-        summary: `Menambah akun pengurus (${username})`,
-        details: `Nama: ${displayName}`,
+        summary: `Menambah akun ${role} (${username})`,
+        details: `Nama: ${displayName} · Peran: ${role}`,
       });
       await syncStoreSafely(
         store,
@@ -616,7 +658,7 @@ export default {
       pathname.endsWith('/password') &&
       method === 'PATCH'
     ) {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
       const parsed = await parseJsonBody(request);
       if (!parsed.ok) return parsed.response;
@@ -631,7 +673,7 @@ export default {
       const users = [...(store.adminUsers ?? [])];
       const idx = users.findIndex((u) => u.username === targetUsername);
       if (idx === -1) {
-        return jsonResponse({ error: 'Akun pengurus tidak ditemukan.' }, 404);
+        return jsonResponse({ error: 'Akun tidak ditemukan.' }, 404);
       }
 
       const { saltHex, hashHex } = await hashPassword(newPassword);
@@ -665,8 +707,63 @@ export default {
       return jsonResponse({ users: toPublicAdminUsers(users) });
     }
 
+    if (
+      pathname.startsWith('/api/auth/users/') &&
+      pathname.endsWith('/role') &&
+      method === 'PATCH'
+    ) {
+      const auth = await requireAdmin(request, store, env);
+      if (!auth.ok) return auth.response;
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const rawUser = pathname.slice('/api/auth/users/'.length, -'/role'.length);
+      const targetUsername = normalizeUsername(decodeURIComponent(rawUser));
+      if (targetUsername === auth.user.email) {
+        return jsonResponse(
+          { error: 'Tidak dapat mengubah peran akun yang sedang digunakan.' },
+          400,
+        );
+      }
+      const nextRole = normalizeUserRole(parsed.data.role, 'pengurus');
+
+      const users = [...(store.adminUsers ?? [])];
+      const idx = users.findIndex((u) => u.username === targetUsername);
+      if (idx === -1) {
+        return jsonResponse({ error: 'Akun tidak ditemukan.' }, 404);
+      }
+
+      users[idx] = {
+        ...users[idx],
+        role: nextRole,
+        updatedAt: new Date().toISOString(),
+      };
+      store.adminUsers = users;
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'pengaturan',
+        action: 'ubah',
+        targetId: targetUsername,
+        summary: `Mengubah peran akun (${targetUsername}) menjadi ${nextRole}`,
+        details: `Peran baru: ${nextRole}`,
+      });
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeAdminUsersTabToSheet(
+            auth.token,
+            spreadsheetId,
+            store.adminUsers ?? [],
+            store.auditLogs,
+          ),
+        auth.token,
+      );
+      await saveKvStore(env, store);
+      return jsonResponse({ users: toPublicAdminUsers(users) });
+    }
+
     if (pathname.startsWith('/api/auth/users/') && method === 'DELETE') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const rawUser = pathname.slice('/api/auth/users/'.length);
@@ -675,13 +772,9 @@ export default {
         return jsonResponse({ error: 'Tidak dapat menghapus akun yang sedang digunakan.' }, 400);
       }
 
-      const envAdmin = getEnvAdminCredentials(env);
       const users = [...(store.adminUsers ?? [])];
       if (!users.some((u) => u.username === targetUsername)) {
-        return jsonResponse({ error: 'Akun pengurus tidak ditemukan.' }, 404);
-      }
-      if (users.length <= 1 && !envAdmin) {
-        return jsonResponse({ error: 'Minimal harus tersisa satu akun admin.' }, 400);
+        return jsonResponse({ error: 'Akun tidak ditemukan.' }, 404);
       }
 
       store.adminUsers = users.filter((u) => u.username !== targetUsername);
@@ -690,8 +783,8 @@ export default {
         entity: 'pengaturan',
         action: 'hapus',
         targetId: targetUsername,
-        summary: `Menghapus akun pengurus (${targetUsername})`,
-        details: 'Akses login dicabut',
+        summary: `Menghapus akun (${targetUsername})`,
+        details: 'Akses login dicabut oleh admin',
       });
       await syncStoreSafely(
         store,
@@ -713,14 +806,15 @@ export default {
       if (!auth.ok) return auth.response;
       const envAdmin = getEnvAdminCredentials(env);
       return jsonResponse({
+        role: auth.user.role,
         allowedEmails: store.spreadsheet?.allowedEmails ?? [auth.user.email],
-        adminUsers: toPublicAdminUsers(store.adminUsers ?? []),
+        adminUsers: auth.user.role === 'admin' ? toPublicAdminUsers(store.adminUsers ?? []) : [],
         hasEnvAdmin: Boolean(envAdmin),
       });
     }
 
     if (pathname === '/api/sheets/create' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -755,7 +849,7 @@ export default {
         await writeAuditTabToSheet(auth.token, created.spreadsheetId, store.auditLogs);
         await saveKvStore(env, store);
         return jsonResponse({
-          state: toClientState(store, true, auth.user.email),
+          state: toClientState(store, true, auth.user.email, auth.user.role),
           spreadsheet: store.spreadsheet,
         });
       } catch (err) {
@@ -773,7 +867,7 @@ export default {
     }
 
     if (pathname === '/api/sheets/connect' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -834,7 +928,7 @@ export default {
         await writeAuditTabToSheet(auth.token, spreadsheetId, store.auditLogs);
         await saveKvStore(env, store);
         return jsonResponse({
-          state: toClientState(store, true, auth.user.email),
+          state: toClientState(store, true, auth.user.email, auth.user.role),
           hadExistingData: sheetData.hadExistingData,
         });
       } catch (err) {
@@ -850,7 +944,7 @@ export default {
     }
 
     if (pathname === '/api/sheets/sync' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       if (!store.spreadsheet) {
@@ -884,7 +978,7 @@ export default {
         });
         await writeAuditTabToSheet(auth.token, store.spreadsheet.spreadsheetId, store.auditLogs);
         await saveKvStore(env, store);
-        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+        return jsonResponse({ state: toClientState(store, true, auth.user.email, auth.user.role) });
       } catch (err) {
         const status = (err as { status?: number }).status || 500;
         return jsonResponse(
@@ -898,7 +992,7 @@ export default {
     }
 
     if (pathname === '/api/sheets/push' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       if (!store.spreadsheet) {
@@ -918,7 +1012,7 @@ export default {
         await writeAllStoreTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
         store.spreadsheet.lastSyncedAt = new Date().toISOString();
         await saveKvStore(env, store);
-        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+        return jsonResponse({ state: toClientState(store, true, auth.user.email, auth.user.role) });
       } catch (err) {
         const status = (err as { status?: number }).status || 500;
         return jsonResponse(
@@ -932,7 +1026,7 @@ export default {
     }
 
     if (pathname === '/api/apps-script/connect' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -996,7 +1090,7 @@ export default {
         await saveKvStore(env, store);
 
         return jsonResponse({
-          state: toClientState(store, true, auth.user.email),
+          state: toClientState(store, true, auth.user.email, auth.user.role),
           hadExistingData: pulled.hadExistingData,
         });
       } catch (err) {
@@ -1012,7 +1106,7 @@ export default {
     }
 
     if (pathname === '/api/apps-script/pull' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -1069,7 +1163,7 @@ export default {
         await pushStoreToAppsScript(rawUrl, store);
         await saveKvStore(env, store);
 
-        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+        return jsonResponse({ state: toClientState(store, true, auth.user.email, auth.user.role) });
       } catch (err) {
         const status = (err as { status?: number }).status || 500;
         return jsonResponse(
@@ -1083,7 +1177,7 @@ export default {
     }
 
     if (pathname === '/api/apps-script/push' && method === 'POST') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -1127,7 +1221,7 @@ export default {
         };
 
         await saveKvStore(env, store);
-        return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+        return jsonResponse({ state: toClientState(store, true, auth.user.email, auth.user.role) });
       } catch (err) {
         const status = (err as { status?: number }).status || 500;
         return jsonResponse(
@@ -1150,6 +1244,15 @@ export default {
 
       const residentId = cleanStr(body.residentId, 32);
       const action = body.action === 'unpay' ? 'unpay' : 'pay';
+      if (action === 'unpay' && auth.user.role !== 'admin') {
+        return jsonResponse(
+          {
+            error: 'Akses ditolak. Hanya Admin yang dapat membatalkan atau menghapus pembayaran iuran.',
+            code: 'ADMIN_REQUIRED',
+          },
+          403,
+        );
+      }
       const payMethod: PaymentMethod = body.method === 'Tunai' ? 'Tunai' : 'Transfer';
       const note = cleanStr(body.note, 200);
       const paidAt = cleanStr(body.paidAt, 10) || new Date().toISOString().slice(0, 10);
@@ -1275,7 +1378,7 @@ export default {
 
       await saveKvStore(env, store);
       return jsonResponse({
-        state: toClientState(store, true, auth.user.email),
+        state: toClientState(store, true, auth.user.email, auth.user.role),
         createdPayments,
       });
     }
@@ -1359,13 +1462,13 @@ export default {
 
       await saveKvStore(env, store);
       return jsonResponse({
-        state: toClientState(store, true, auth.user.email),
+        state: toClientState(store, true, auth.user.email, auth.user.role),
         transaction: newTx,
       });
     }
 
     if (pathname.startsWith('/api/transactions/') && method === 'DELETE') {
-      const auth = await requirePengurus(request, store, env);
+      const auth = await requireAdmin(request, store, env);
       if (!auth.ok) return auth.response;
 
       const rawId = pathname.slice('/api/transactions/'.length);
@@ -1393,7 +1496,7 @@ export default {
       );
 
       await saveKvStore(env, store);
-      return jsonResponse({ state: toClientState(store, true, auth.user.email) });
+      return jsonResponse({ state: toClientState(store, true, auth.user.email, auth.user.role) });
     }
 
     if (pathname === '/api/residents' && method === 'POST') {
@@ -1455,7 +1558,7 @@ export default {
 
       await saveKvStore(env, store);
       return jsonResponse({
-        state: toClientState(store, true, auth.user.email),
+        state: toClientState(store, true, auth.user.email, auth.user.role),
         resident: newResident,
       });
     }
@@ -1541,7 +1644,7 @@ export default {
 
       await saveKvStore(env, store);
       return jsonResponse({
-        state: toClientState(store, true, auth.user.email),
+        state: toClientState(store, true, auth.user.email, auth.user.role),
         resident: updated,
       });
     }
@@ -1563,10 +1666,13 @@ export default {
         return jsonResponse({ error: 'Nominal iuran bulanan harus lebih dari 0.' }, 400);
       }
 
+      const isAdminUser = auth.user.role === 'admin';
       const cleanCats = (raw: unknown, fallback: string[]): string[] => {
         if (!Array.isArray(raw)) return fallback;
         const cleaned = raw.map((c) => cleanStr(c, 80)).filter(Boolean);
-        return cleaned.length > 0 ? Array.from(new Set(cleaned)).slice(0, 30) : fallback;
+        if (cleaned.length === 0) return fallback;
+        const merged = isAdminUser ? cleaned : [...fallback, ...cleaned];
+        return Array.from(new Set(merged)).slice(0, 30);
       };
 
       store.settings = {
@@ -1586,7 +1692,7 @@ export default {
         updatedAt: new Date().toISOString(),
       };
 
-      if (store.spreadsheet && Array.isArray(body.allowedEmails)) {
+      if (isAdminUser && store.spreadsheet && Array.isArray(body.allowedEmails)) {
         const cleanedEmails = body.allowedEmails
           .map((e) => cleanStr(e, 120).toLowerCase())
           .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
@@ -1614,7 +1720,7 @@ export default {
 
       await saveKvStore(env, store);
       return jsonResponse({
-        state: toClientState(store, true, auth.user.email),
+        state: toClientState(store, true, auth.user.email, auth.user.role),
         allowedEmails: store.spreadsheet?.allowedEmails ?? [],
       });
     }

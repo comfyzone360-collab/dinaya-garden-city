@@ -2115,12 +2115,182 @@
   ],
   "duesPayments": [],
   "transactions": [],
+  "auditLogs": [
+    {
+      "id": "LOG-526A07F4",
+      "timestamp": "2026-12-11T09:33:57.288Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "tambah",
+      "targetId": "sasongko",
+      "summary": "Menambah akun pengurus (sasongko)",
+      "details": "Nama: Developer"
+    },
+    {
+      "id": "LOG-CB2636A8",
+      "timestamp": "2026-12-11T09:18:38.874Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "tambah",
+      "targetId": "evi",
+      "summary": "Menambah akun pengurus (evi)",
+      "details": "Nama: Evi Novita"
+    },
+    {
+      "id": "LOG-D2246CFA",
+      "timestamp": "2026-12-11T09:17:06.846Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "hapus",
+      "targetId": "sasongko",
+      "summary": "Menghapus akun pengurus (sasongko)",
+      "details": "Akses login dicabut"
+    },
+    {
+      "id": "LOG-27258206",
+      "timestamp": "2026-12-11T09:17:04.877Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "hapus",
+      "targetId": "evi",
+      "summary": "Menghapus akun pengurus (evi)",
+      "details": "Akses login dicabut"
+    },
+    {
+      "id": "LOG-79138E56",
+      "timestamp": "2026-12-11T09:15:31.869Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "tambah",
+      "targetId": "sasongko",
+      "summary": "Menambah akun pengurus (sasongko)",
+      "details": "Nama: Developer"
+    },
+    {
+      "id": "LOG-91F66802",
+      "timestamp": "2026-12-11T09:05:11.493Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "tambah",
+      "targetId": "evi",
+      "summary": "Menambah akun pengurus (evi)",
+      "details": "Nama: Evi Novita"
+    },
+    {
+      "id": "LOG-D9A5C96B",
+      "timestamp": "2026-12-11T09:04:31.615Z",
+      "actorEmail": "sinaga",
+      "entity": "pengaturan",
+      "action": "tambah",
+      "targetId": "sinaga",
+      "summary": "Membuat akun admin pertama (sinaga)",
+      "details": "Nama tampilan: Danny Sinaga"
+    },
+    {
+      "id": "LOG-FEC45988",
+      "timestamp": "2026-12-07T09:19:42.998Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "kas_masuk",
+      "action": "hapus",
+      "targetId": "TX-B28F30A2",
+      "summary": "Hapus Kas Masuk: Iuran Bulanan",
+      "details": "Iuran kas bulan 2026-12 · Rp 150.000 (2026-12-07)"
+    },
+    {
+      "id": "LOG-C78D7946",
+      "timestamp": "2026-12-07T09:19:39.794Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "kas_masuk",
+      "action": "hapus",
+      "targetId": "TX-EE6D2866",
+      "summary": "Hapus Kas Masuk: Iuran Bulanan",
+      "details": "Iuran kas bulan 2027-02 · Rp 150.000 (2026-12-07)"
+    },
+    {
+      "id": "LOG-B021BDE7",
+      "timestamp": "2026-12-07T09:19:36.280Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "kas_masuk",
+      "action": "hapus",
+      "targetId": "TX-518E3C8C",
+      "summary": "Hapus Kas Masuk: Iuran Bulanan",
+      "details": "Iuran kas bulan 2027-01 · Rp 150.000 (2026-12-07)"
+    },
+    {
+      "id": "LOG-32BB1D65",
+      "timestamp": "2026-12-07T09:19:32.646Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "kas_masuk",
+      "action": "hapus",
+      "targetId": "TX-964404BA",
+      "summary": "Hapus Kas Masuk: Iuran Bulanan",
+      "details": "Iuran kas bulan 2026-12 · Rp 150.000 (2026-12-07)"
+    },
+    {
+      "id": "LOG-6D2601B8",
+      "timestamp": "2026-12-07T09:19:28.644Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "kas_masuk",
+      "action": "hapus",
+      "targetId": "TX-3015B5AE",
+      "summary": "Hapus Kas Masuk: Iuran Bulanan",
+      "details": "Iuran kas bulan 2026-12 · Rp 150.000 (2026-12-07)"
+    },
+    {
+      "id": "LOG-59796980",
+      "timestamp": "2026-12-07T09:19:06.660Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "iuran",
+      "action": "bayar",
+      "targetId": "B-01",
+      "summary": "Catat bayar iuran B-01 (Yenni Fahriaumi)",
+      "details": "Bulan: 2026-12 · Total: Rp 150.000 (Transfer)"
+    },
+    {
+      "id": "LOG-FFCD6847",
+      "timestamp": "2026-12-07T08:09:58.560Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "iuran",
+      "action": "bayar",
+      "targetId": "C-04",
+      "summary": "Catat bayar iuran C-04 (Rohida Ganis Mulyaningsih)",
+      "details": "Bulan: 2026-12, 2027-01, 2027-02 · Total: Rp 450.000 (Transfer)"
+    },
+    {
+      "id": "LOG-14C6D299",
+      "timestamp": "2026-12-07T08:09:23.354Z",
+      "actorEmail": "comfyzone360@gmail.com",
+      "entity": "iuran",
+      "action": "bayar",
+      "targetId": "H-01",
+      "summary": "Catat bayar iuran H-01 (DANNY RAFFLES H SINAGA)",
+      "details": "Bulan: 2026-12 · Total: Rp 150.000 (Transfer)"
+    }
+  ],
   "settings": {
     "communityName": "Dinaya Garden City",
     "monthlyDuesAmount": 150000,
     "treasurerName": "Bendahara Paguyuban",
     "bankInfo": "",
-    "updatedAt": "2026-12-07T06:07:00.043Z"
+    "kasMasukCategories": [
+      "Iuran Bulanan",
+      "Saldo Awal Kas",
+      "Sumbangan / Donasi",
+      "Dana Sosial",
+      "Sewa Fasilitas Umum",
+      "Lain-lain Masuk"
+    ],
+    "kasKeluarCategories": [
+      "Keamanan & Satpam",
+      "Kebersihan & Sampah",
+      "Listrik Jalan & Pos",
+      "Pemeliharaan Taman & Fasum",
+      "Kegiatan Warga",
+      "Administrasi & ATK",
+      "Perbaikan Infrastruktur",
+      "Lain-lain Keluar"
+    ],
+    "updatedAt": "2026-12-07T07:37:17.428Z"
   },
   "spreadsheet": {
     "spreadsheetId": "1f2bId9QJxifrt0miJdxwsKUbxe3SFaG5ZM7xK9VePkQ",
@@ -2130,7 +2300,39 @@
     "allowedEmails": [
       "comfyzone360@gmail.com"
     ],
-    "lastSyncedAt": "",
-    "appsScriptUrl": "https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec"
-  }
+    "lastSyncedAt": "2026-12-11T09:39:12.007Z",
+    "appsScriptUrl": "https://script.google.com/macros/s/AKfycbxywHtl7vMsQgbMeq9AtINDT2v9Un35rDdwIww8YuacINas83secKg6CwLpxIQOEzvS/exec",
+    "lastSheetPullAt": "2026-12-11T09:54:47.814Z",
+    "lastSyncError": "The operation was aborted due to timeout",
+    "hasPendingSync": false
+  },
+  "adminUsers": [
+    {
+      "username": "sinaga",
+      "displayName": "Danny Sinaga",
+      "passwordHash": "4346028cbd0f3a3742854f9e11fec65df260c87aa6197eadc598c03149261b36",
+      "salt": "f7b3258c902ba9a4e1f232cce16655a5",
+      "createdAt": "2026-12-11T09:04:31.615Z",
+      "updatedAt": "2026-12-11T09:04:31.615Z",
+      "role": "admin"
+    },
+    {
+      "username": "evi",
+      "displayName": "Evi Novita",
+      "passwordHash": "69daae58f1a027c07ecab1b0e3aba51704fdb7d7df3d76fe1308e3b40048304b",
+      "salt": "d0ed0b0f39a55878f10b55ad455a2e5b",
+      "createdAt": "2026-12-11T09:18:38.874Z",
+      "updatedAt": "2026-12-11T09:18:38.874Z",
+      "role": "admin"
+    },
+    {
+      "username": "sasongko",
+      "displayName": "Developer",
+      "passwordHash": "058680bdf935ba8720a2b6e6186fc3604ea843f534ad15fac6beb3e59bc9d5d5",
+      "salt": "b5979c7527fb755a43195cfaf63ec0b2",
+      "createdAt": "2026-12-11T09:33:57.288Z",
+      "updatedAt": "2026-12-11T09:33:57.288Z",
+      "role": "admin"
+    }
+  ]
 }

@@ -77,6 +77,7 @@ import {
   type PublicAppState,
   type Resident,
   type TransactionType,
+  type UserRole,
 } from './types.ts';
 
 type NavTab = 'ringkasan' | 'iuran' | 'masuk' | 'keluar' | 'warga' | 'histori' | 'pengaturan';
@@ -107,6 +108,7 @@ const EMPTY_STATE: PublicAppState = {
   },
   isPengurus: false,
   pengurusEmail: null,
+  pengurusRole: null,
 };
 
 export default function App() {
@@ -138,6 +140,8 @@ export default function App() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [adminUsers, setAdminUsers] = useState<PublicAdminUser[]>([]);
   const [hasEnvAdmin, setHasEnvAdmin] = useState(false);
+
+  const isAdmin = appState.isPengurus && appState.pengurusRole === 'admin';
 
   // Modals
   const [loginModalOpen, setLoginModalOpen] = useState(false);
@@ -219,10 +223,14 @@ export default function App() {
       });
       if (res.ok) {
         const data = (await res.json()) as {
+          role?: UserRole;
           adminUsers?: PublicAdminUser[];
           hasEnvAdmin?: boolean;
         };
-        setAdminUsers(data.adminUsers ?? []);
+        if (data.role) {
+          setAdminUser((prev) => (prev ? { ...prev, role: data.role as UserRole } : prev));
+        }
+        setAdminUsers(data.role === 'admin' ? data.adminUsers ?? [] : []);
         setHasEnvAdmin(Boolean(data.hasEnvAdmin));
       }
     } catch {
@@ -677,14 +685,20 @@ export default function App() {
     username: string,
     displayName: string,
     password: string,
+    role: UserRole,
   ) => {
     const res = await apiMutate<{ users: PublicAdminUser[] }>('/api/auth/users', 'POST', {
       username,
       displayName,
       password,
+      role,
     });
     setAdminUsers(res.users);
-    showToast(isEn ? `Admin account "${username}" added.` : `Akun "${username}" berhasil ditambahkan.`);
+    showToast(
+      isEn
+        ? `User "${username}" (${role}) added.`
+        : `Akun "${username}" (${role === 'admin' ? 'Admin' : 'Pengurus'}) berhasil ditambahkan.`,
+    );
   };
 
   const handleChangeAdminPassword = async (username: string, password: string) => {
@@ -699,12 +713,26 @@ export default function App() {
     );
   };
 
+  const handleChangeUserRole = async (username: string, role: UserRole) => {
+    const res = await apiMutate<{ users: PublicAdminUser[] }>(
+      `/api/auth/users/${encodeURIComponent(username)}/role`,
+      'PATCH',
+      { role },
+    );
+    setAdminUsers(res.users);
+    showToast(
+      isEn
+        ? `Access role for "${username}" updated to ${role}.`
+        : `Hak akses "${username}" diubah menjadi ${role === 'admin' ? 'Admin' : 'Pengurus'}.`,
+    );
+  };
+
   const handleDeleteAdminUser = async (username: string) => {
     openConfirm({
-      title: isEn ? `Remove Admin "${username}"?` : `Hapus Akun "${username}"?`,
+      title: isEn ? `Remove Account "${username}"?` : `Hapus Akun "${username}"?`,
       description: isEn
-        ? 'This account will no longer be able to sign in as admin.'
-        : 'Akun ini tidak lagi dapat digunakan untuk login sebagai pengurus.',
+        ? 'This account will no longer be able to sign in.'
+        : 'Akun ini tidak lagi dapat digunakan untuk login ke sistem.',
       details: [`Username: ${username}`],
       tone: 'danger',
       confirmLabel: isEn ? 'Remove Account' : 'Hapus Akun',
@@ -717,30 +745,6 @@ export default function App() {
         showToast(isEn ? `Account "${username}" removed.` : `Akun "${username}" dihapus.`);
       },
     });
-  };
-
-  const handlePushToSheet = async () => {
-    const res = await apiMutate<{ state: PublicAppState }>('/api/apps-script/push', 'POST', {});
-    setAppState(res.state);
-    showToast(
-      isEn
-        ? 'All data (including resident directory) sent to Google Sheets.'
-        : 'Seluruh data (termasuk data warga) berhasil dikirim ke Google Sheets.',
-    );
-  };
-
-  const handlePullFromSheet = async () => {
-    const res = await apiMutate<{ state: PublicAppState }>('/api/apps-script/pull', 'POST', {});
-    setAppState(res.state);
-    const token = getCachedAccessToken() ?? accessToken;
-    if (token) {
-      await fetchPengurusMeta(token);
-    }
-    showToast(
-      isEn
-        ? 'Latest data pulled from Google Sheets.'
-        : 'Data terbaru berhasil ditarik dari Google Sheets.',
-    );
   };
 
   const handleSaveCategories = (nextMasuk: string[], nextKeluar: string[]) => {
@@ -1149,24 +1153,24 @@ export default function App() {
       : 0;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900">
       {/* Sticky Header stays above modals (z-50) for continuous context & easy input */}
       <header className="sticky top-0 z-50 h-[58px] sm:h-[62px] border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between gap-3 sm:gap-5 px-4 sm:px-6">
+        <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between gap-2 sm:gap-5 px-3 sm:px-6">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               setActiveTab('ringkasan');
             }}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0"
           >
             <img
               src="/logo-dinaya.png"
               alt="Logo Dinaya Garden City"
-              className="h-9 w-9 rounded-lg object-cover border border-slate-200 shrink-0"
+              className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg object-cover border border-slate-200 shrink-0"
             />
-            <span className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900">
+            <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-slate-900 truncate">
               Dinaya Garden City
             </span>
           </a>
@@ -1195,7 +1199,7 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Compact Dual-Language Switcher (ID | EN) */}
             <div
               className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5"
@@ -1205,7 +1209,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLang('id')}
-                className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`min-h-[30px] sm:min-h-[32px] rounded-md px-2 sm:px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
                   lang === 'id'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-500 hover:text-slate-900'
@@ -1216,7 +1220,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLang('en')}
-                className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`min-h-[30px] sm:min-h-[32px] rounded-md px-2 sm:px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
                   lang === 'en'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-500 hover:text-slate-900'
@@ -1230,7 +1234,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleAdminLogout()}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5 text-slate-500" />
                 <span>{isEn ? 'Sign Out' : 'Keluar'}</span>
@@ -1239,7 +1243,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLoginModalOpen(true)}
-                className="min-h-[38px] rounded-lg bg-[#122320] px-3.5 sm:px-4 py-1.5 text-xs font-semibold text-[#E8D5A7] transition-colors hover:bg-[#19302C] whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[36px] sm:min-h-[38px] rounded-lg bg-[#122320] px-2.5 sm:px-4 py-1.5 text-xs font-semibold text-[#E8D5A7] transition-colors hover:bg-[#19302C] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isEn ? 'Admin Sign In' : 'Masuk Admin'}
               </button>
@@ -1248,11 +1252,11 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1360px] px-4 pt-5 pb-24 sm:px-6 md:pb-8 space-y-5 sm:space-y-6">
+      <main className="mx-auto w-full max-w-[1360px] px-3 sm:px-6 pt-4 sm:pt-5 pb-24 md:pb-8 space-y-4 sm:space-y-6">
         {/* Workspace Toolbar */}
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+          <div className="min-w-0">
+            <h1 className="font-display text-lg sm:text-2xl font-bold tracking-tight text-slate-900">
               {isEn
                 ? 'Community Cash & Monthly Dues Transparency'
                 : 'Transparansi Kas & Iuran Bulanan'}
@@ -1272,7 +1276,7 @@ export default function App() {
               {appState.settings.bankInfo && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-slate-700">
+                  <span className="text-slate-700 break-words">
                     {isEn ? 'Acc' : 'Rek'}: {appState.settings.bankInfo}
                   </span>
                 </>
@@ -1280,9 +1284,9 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             {/* Period Picker (starts from Desember 2026) */}
-            <div className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-white shadow-2xs">
+            <div className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 bg-white shadow-2xs max-w-full">
               <button
                 type="button"
                 disabled={selectedPeriod <= BILLING_START_PERIOD}
@@ -1293,18 +1297,18 @@ export default function App() {
                   })
                 }
                 aria-label={isEn ? 'Previous month' : 'Bulan sebelumnya'}
-                className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-l-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                className="min-h-[40px] min-w-[34px] sm:min-w-[38px] flex items-center justify-center rounded-l-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
-              <span className="min-w-[124px] px-1 text-center text-xs font-semibold text-slate-900 whitespace-nowrap">
+              <span className="min-w-[108px] sm:min-w-[124px] px-1 text-center text-xs font-semibold text-slate-900 whitespace-nowrap">
                 {formatPeriodLabel(selectedPeriod, lang)}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedPeriod((p) => shiftPeriod(p, 1))}
                 aria-label={isEn ? 'Next month' : 'Bulan berikutnya'}
-                className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-r-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+                className="min-h-[40px] min-w-[34px] sm:min-w-[38px] flex items-center justify-center rounded-r-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1444,18 +1448,18 @@ export default function App() {
         {/* 4-Column KPI Strip (all cash figures clickable to audit source) */}
         <section
           aria-label={isEn ? 'Financial Summary' : 'Ringkasan Keuangan'}
-          className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+          className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4"
         >
           <button
             type="button"
             onClick={() => setCashBreakdown({ open: true, mode: 'saldo' })}
-            className="group rounded-2xl border border-[#122320] bg-[#122320] p-4 sm:p-5 text-left text-white shadow-sm transition-all hover:bg-[#182E2A] cursor-pointer"
+            className="group min-w-0 overflow-hidden rounded-2xl border border-[#122320] bg-[#122320] p-3.5 sm:p-5 text-left text-white shadow-sm transition-all hover:bg-[#182E2A] cursor-pointer"
           >
-            <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-[#E8D5A7]/85">
-              <span>{isEn ? 'Current Cash Balance' : 'Saldo Kas Saat Ini'}</span>
-              <ChevronRight className="h-4 w-4 text-[#C6A562] transition-transform group-hover:translate-x-0.5" />
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-[#E8D5A7]/85">
+              <span className="truncate">{isEn ? 'Current Cash Balance' : 'Saldo Kas Saat Ini'}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#C6A562] transition-transform group-hover:translate-x-0.5" />
             </div>
-            <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-white">
+            <div className="mt-2 font-mono-tabular text-base sm:text-2xl font-bold text-white truncate">
               {loading ? '...' : formatRupiah(financials.saldoKas)}
             </div>
             <div className="mt-1.5 text-[11px] text-[#E8D5A7] group-hover:underline truncate">
@@ -1466,13 +1470,13 @@ export default function App() {
           <button
             type="button"
             onClick={() => setCashBreakdown({ open: true, mode: 'masuk' })}
-            className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs transition-all hover:border-teal-600 hover:shadow-sm cursor-pointer"
+            className="group min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 text-left shadow-2xs transition-all hover:border-teal-600 hover:shadow-sm cursor-pointer"
           >
-            <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
-              <span>{isEn ? 'Cash Inflow' : 'Kas Masuk'}</span>
-              <ArrowDownLeft className="h-4 w-4 text-teal-700" />
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500">
+              <span className="truncate">{isEn ? 'Cash Inflow' : 'Kas Masuk'}</span>
+              <ArrowDownLeft className="h-4 w-4 shrink-0 text-teal-700" />
             </div>
-            <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-teal-800">
+            <div className="mt-2 font-mono-tabular text-base sm:text-2xl font-bold text-teal-800 truncate">
               {loading ? '...' : formatRupiah(financials.monthMasuk)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500 truncate">
@@ -1486,13 +1490,13 @@ export default function App() {
           <button
             type="button"
             onClick={() => setCashBreakdown({ open: true, mode: 'keluar' })}
-            className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs transition-all hover:border-red-500 hover:shadow-sm cursor-pointer"
+            className="group min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 text-left shadow-2xs transition-all hover:border-red-500 hover:shadow-sm cursor-pointer"
           >
-            <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
-              <span>{isEn ? 'Cash Outflow' : 'Kas Keluar'}</span>
-              <ArrowUpRight className="h-4 w-4 text-red-600" />
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500">
+              <span className="truncate">{isEn ? 'Cash Outflow' : 'Kas Keluar'}</span>
+              <ArrowUpRight className="h-4 w-4 shrink-0 text-red-600" />
             </div>
-            <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-red-700">
+            <div className="mt-2 font-mono-tabular text-base sm:text-2xl font-bold text-red-700 truncate">
               {loading ? '...' : formatRupiah(financials.monthKeluar)}
             </div>
             <div className="mt-1.5 text-[11px] text-slate-500 truncate">
@@ -1511,33 +1515,33 @@ export default function App() {
                 setDuesFilter('belum');
                 setDuesViewMode('bulanan');
               }}
-              className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs transition-all hover:border-teal-600 hover:shadow-sm cursor-pointer"
+              className="group min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 text-left shadow-2xs transition-all hover:border-teal-600 hover:shadow-sm cursor-pointer"
             >
-              <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500">
                 <span className="truncate">
                   {isEn ? 'Dues' : 'Iuran'} {formatPeriodLabel(selectedPeriod, lang)}
                 </span>
                 <span className="shrink-0 font-semibold text-teal-700">{completionPct}%</span>
               </div>
-              <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-slate-900">
+              <div className="mt-2 font-mono-tabular text-base sm:text-2xl font-bold text-slate-900 truncate">
                 {paidResidentsForPeriod.length}/{activeResidents.length}
               </div>
-              <div className="mt-1.5 text-[11px] font-semibold text-red-700 group-hover:underline">
+              <div className="mt-1.5 text-[11px] font-semibold text-red-700 group-hover:underline truncate">
                 {unpaidResidentsForPeriod.length} {isEn ? 'unpaid →' : 'belum bayar →'}
               </div>
             </button>
           ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 text-left shadow-2xs">
-              <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+            <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 text-left shadow-2xs">
+              <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500">
                 <span className="truncate">
                   {isEn ? 'Dues' : 'Iuran'} {formatPeriodLabel(selectedPeriod, lang)}
                 </span>
                 <span className="shrink-0 font-semibold text-teal-700">{completionPct}%</span>
               </div>
-              <div className="mt-2 font-mono-tabular text-lg sm:text-2xl font-bold text-slate-900">
+              <div className="mt-2 font-mono-tabular text-base sm:text-2xl font-bold text-slate-900 truncate">
                 {paidResidentsForPeriod.length}/{activeResidents.length}
               </div>
-              <div className="mt-1.5 text-[11px] font-semibold text-red-700">
+              <div className="mt-1.5 text-[11px] font-semibold text-red-700 truncate">
                 {unpaidResidentsForPeriod.length} {isEn ? 'unpaid' : 'belum bayar'}
               </div>
             </div>
@@ -1548,7 +1552,7 @@ export default function App() {
         {activeTab === 'ringkasan' && (
           <div className="space-y-5">
             {/* Horizontal Scrollable Progres per Blok */}
-            <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
               <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5">
                 <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
                   {isEn ? 'Progress by Block' : 'Progres per Blok'} —{' '}
@@ -1628,15 +1632,15 @@ export default function App() {
 
             {/* Clean Cash Audit & Ledger Summary Grid (5-Row Fixed Height + Scroll) */}
             <div className="grid gap-5 lg:grid-cols-12 items-start">
-              <section className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-5">
-                  <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+              <section className="lg:col-span-7 min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+                  <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
                     {isEn ? 'Latest Cash Ledger' : 'Mutasi Kas Terbaru'}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setCashBreakdown({ open: true, mode: 'saldo' })}
-                    className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer whitespace-nowrap"
+                    className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {isEn ? 'Balance Audit →' : 'Audit Saldo →'}
                   </button>
@@ -1698,15 +1702,15 @@ export default function App() {
                 )}
               </section>
 
-              <div className="space-y-5 lg:col-span-5">
-                <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-5">
+              <div className="space-y-5 lg:col-span-5 min-w-0">
+                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
                     <button
                       type="button"
                       onClick={() => setCashBreakdown({ open: true, mode: 'masuk' })}
-                      className="text-left cursor-pointer group"
+                      className="min-w-0 text-left cursor-pointer group"
                     >
-                      <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 group-hover:text-teal-700">
+                      <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 group-hover:text-teal-700 truncate">
                         {isEn ? 'Cash Inflow Sources' : 'Sumber Kas Masuk'}
                       </h2>
                       <p className="text-xs text-slate-500">
@@ -1716,7 +1720,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setCashBreakdown({ open: true, mode: 'masuk' })}
-                      className="font-mono-tabular text-xs font-bold text-teal-800 hover:underline cursor-pointer"
+                      className="font-mono-tabular text-xs font-bold text-teal-800 hover:underline cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {formatRupiah(financials.monthMasuk)} →
                     </button>
@@ -1757,14 +1761,14 @@ export default function App() {
                   )}
                 </section>
 
-                <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-5">
+                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
                     <button
                       type="button"
                       onClick={() => setCashBreakdown({ open: true, mode: 'keluar' })}
-                      className="text-left cursor-pointer group"
+                      className="min-w-0 text-left cursor-pointer group"
                     >
-                      <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 group-hover:text-red-700">
+                      <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 group-hover:text-red-700 truncate">
                         {isEn ? 'Cash Outflow Breakdown' : 'Rincian Kas Keluar'}
                       </h2>
                       <p className="text-xs text-slate-500">
@@ -1774,7 +1778,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setCashBreakdown({ open: true, mode: 'keluar' })}
-                      className="font-mono-tabular text-xs font-bold text-red-700 hover:underline cursor-pointer"
+                      className="font-mono-tabular text-xs font-bold text-red-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {formatRupiah(financials.monthKeluar)} →
                     </button>
@@ -1819,23 +1823,23 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 2: IURAN WARGA (Admin Only) */}
+        {/* TAB 2: IURAN WARGA (Admin & Pengurus) */}
         {appState.isPengurus && activeTab === 'iuran' && (
-          <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
             <div className="flex flex-col gap-3.5 border-b border-slate-200 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
                     {isEn ? 'Resident Dues' : 'Iuran Warga'} — {formatPeriodLabel(selectedPeriod, lang)}
                   </h2>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
                   <div className="inline-flex rounded-lg bg-slate-100 p-1">
                     <button
                       type="button"
                       onClick={() => setDuesViewMode('bulanan')}
-                      className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[36px] rounded-md px-2.5 sm:px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
                         duesViewMode === 'bulanan'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600'
@@ -1846,7 +1850,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setDuesViewMode('tahunan')}
-                      className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[36px] rounded-md px-2.5 sm:px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
                         duesViewMode === 'tahunan'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600'
@@ -1859,9 +1863,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setDuesDefaultModalOpen(true)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                   >
-                    <Settings2 className="h-3.5 w-3.5 text-teal-700" />
+                    <Settings2 className="h-3.5 w-3.5 text-teal-700 shrink-0" />
                     <span className="font-mono-tabular">
                       Default: {formatRupiah(appState.settings.monthlyDuesAmount)}
                     </span>
@@ -1878,13 +1882,13 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                 {duesViewMode === 'bulanan' && (
-                  <div className="inline-flex w-full sm:w-auto rounded-lg bg-slate-100 p-1">
+                  <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto rounded-lg bg-slate-100 p-1">
                     <button
                       type="button"
                       onClick={() => setDuesFilter('belum')}
-                      className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`min-w-0 min-h-[38px] rounded-md px-1.5 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                         duesFilter === 'belum'
                           ? 'bg-white text-red-700 shadow-xs'
                           : 'text-slate-600'
@@ -1895,7 +1899,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setDuesFilter('lunas')}
-                      className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`min-w-0 min-h-[38px] rounded-md px-1.5 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                         duesFilter === 'lunas'
                           ? 'bg-white text-teal-800 shadow-xs'
                           : 'text-slate-600'
@@ -1906,7 +1910,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setDuesFilter('semua')}
-                      className={`flex-1 sm:flex-initial min-h-[38px] rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`min-w-0 min-h-[38px] rounded-md px-1.5 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                         duesFilter === 'semua'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600'
@@ -1921,7 +1925,7 @@ export default function App() {
                   value={selectedBlock}
                   onChange={(e) => setSelectedBlock(e.target.value)}
                   aria-label={isEn ? 'Filter Block' : 'Filter Blok'}
-                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
+                  className="min-h-[40px] w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
                   <option value="SEMUA">{isEn ? 'All Blocks' : 'Semua Blok'}</option>
                   {blocks.map((b) => (
@@ -1931,7 +1935,7 @@ export default function App() {
                   ))}
                 </select>
 
-                <div className="relative flex-1 min-w-[180px]">
+                <div className="relative w-full sm:flex-1 min-w-0">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -2044,8 +2048,8 @@ export default function App() {
                               </button>
                             )}
 
-                            {appState.isPengurus &&
-                              (payment ? (
+                            {payment ? (
+                              isAdmin && (
                                 <button
                                   type="button"
                                   onClick={() => handleUnpayDues(r)}
@@ -2053,7 +2057,9 @@ export default function App() {
                                 >
                                   {isEn ? 'Cancel' : 'Batalkan'}
                                 </button>
-                              ) : (
+                              )
+                            ) : (
+                              appState.isPengurus && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -2064,7 +2070,8 @@ export default function App() {
                                 >
                                   {isEn ? 'Pay Dues' : 'Bayar Iuran'}
                                 </button>
-                              ))}
+                              )
+                            )}
 
                             {appState.isPengurus && contactPhone && (
                               <button
@@ -2203,8 +2210,8 @@ export default function App() {
                                     </button>
                                   )}
 
-                                  {appState.isPengurus &&
-                                    (payment ? (
+                                  {payment ? (
+                                    isAdmin && (
                                       <button
                                         type="button"
                                         onClick={() => handleUnpayDues(r)}
@@ -2212,7 +2219,9 @@ export default function App() {
                                       >
                                         {isEn ? 'Cancel' : 'Batalkan'}
                                       </button>
-                                    ) : (
+                                    )
+                                  ) : (
+                                    appState.isPengurus && (
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -2223,7 +2232,8 @@ export default function App() {
                                       >
                                         {isEn ? 'Pay Dues' : 'Bayar Iuran'}
                                       </button>
-                                    ))}
+                                    )
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -2314,12 +2324,12 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 3 & 4: KAS MASUK / KAS KELUAR (Admin Only) */}
+        {/* TAB 3 & 4: KAS MASUK / KAS KELUAR (Admin & Pengurus) */}
         {appState.isPengurus && (activeTab === 'masuk' || activeTab === 'keluar') && (
-          <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
             <div className="flex flex-col gap-3.5 border-b border-slate-200 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
                     {activeTab === 'masuk'
                       ? isEn
@@ -2331,7 +2341,7 @@ export default function App() {
                   </h2>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
                   <button
                     type="button"
                     onClick={() => setCatManager({ open: true, type: activeTab })}
@@ -2374,12 +2384,12 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="inline-flex rounded-lg bg-slate-100 p-1">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
+                <div className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto rounded-lg bg-slate-100 p-1">
                   <button
                     type="button"
                     onClick={() => setTxPeriodFilter('bulan')}
-                    className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    className={`min-w-0 min-h-[36px] rounded-md px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                       txPeriodFilter === 'bulan'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600'
@@ -2390,7 +2400,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setTxPeriodFilter('semua')}
-                    className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    className={`min-w-0 min-h-[36px] rounded-md px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                       txPeriodFilter === 'semua'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600'
@@ -2403,7 +2413,7 @@ export default function App() {
                 <select
                   value={txCategoryFilter}
                   onChange={(e) => setTxCategoryFilter(e.target.value)}
-                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
+                  className="min-h-[40px] w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
                   <option value="SEMUA">{isEn ? 'All Categories' : 'Semua Kategori'}</option>
                   {availableTxCategories.map((cat) => (
@@ -2413,7 +2423,7 @@ export default function App() {
                   ))}
                 </select>
 
-                <div className="relative flex-1 min-w-[180px]">
+                <div className="relative w-full sm:flex-1 min-w-0">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -2480,7 +2490,7 @@ export default function App() {
                         >
                           {formatRupiah(tx.amount)}
                         </span>
-                        {appState.isPengurus && (
+                        {isAdmin && (
                           <button
                             type="button"
                             onClick={() => handleDeleteTransaction(tx)}
@@ -2514,7 +2524,7 @@ export default function App() {
                         <th className="px-4 py-3">{isEn ? 'Description' : 'Keterangan'}</th>
                         <th className="px-4 py-3">{isEn ? 'Method' : 'Metode'}</th>
                         <th className="px-4 py-3 text-right">{isEn ? 'Amount' : 'Nominal'}</th>
-                        {appState.isPengurus && (
+                        {isAdmin && (
                           <th className="px-4 py-3 text-right">{isEn ? 'Delete' : 'Hapus'}</th>
                         )}
                       </tr>
@@ -2542,7 +2552,7 @@ export default function App() {
                           >
                             {formatRupiah(tx.amount)}
                           </td>
-                          {appState.isPengurus && (
+                          {isAdmin && (
                             <td className="px-4 py-3 text-right whitespace-nowrap">
                               <button
                                 type="button"
@@ -2583,12 +2593,12 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 5: DATA WARGA (Admin Only) */}
+        {/* TAB 5: DATA WARGA (Admin & Pengurus) */}
         {appState.isPengurus && activeTab === 'warga' && (
-          <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
             <div className="flex flex-col gap-3.5 border-b border-slate-200 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
                     {isEn
                       ? `Residents Directory (${appState.residents.length} Units)`
@@ -2618,11 +2628,11 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                 <select
                   value={selectedBlock}
                   onChange={(e) => setSelectedBlock(e.target.value)}
-                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
+                  className="min-h-[40px] w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
                   <option value="SEMUA">{isEn ? 'All Blocks' : 'Semua Blok'}</option>
                   {blocks.map((b) => (
@@ -2632,7 +2642,7 @@ export default function App() {
                   ))}
                 </select>
 
-                <div className="relative flex-1 min-w-[180px]">
+                <div className="relative w-full sm:flex-1 min-w-0">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -2752,9 +2762,9 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 6: HISTORI PERUBAHAN DATA (Admin Only) */}
+        {/* TAB 6: HISTORI PERUBAHAN DATA (Admin & Pengurus) */}
         {appState.isPengurus && activeTab === 'histori' && (
-          <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
             <div className="flex flex-col gap-3.5 border-b border-slate-200 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
@@ -2773,12 +2783,12 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                 <select
                   value={historyEntityFilter}
                   onChange={(e) => setHistoryEntityFilter(e.target.value as 'SEMUA' | AuditEntity)}
                   aria-label={isEn ? 'Filter History Section' : 'Filter Menu Histori'}
-                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
+                  className="min-h-[40px] w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-teal-700 focus:outline-none"
                 >
                   <option value="SEMUA">{isEn ? 'All Records' : 'Semua Data'}</option>
                   <option value="iuran">{getAuditEntityLabel('iuran', lang)}</option>
@@ -2788,7 +2798,7 @@ export default function App() {
                   <option value="pengaturan">{getAuditEntityLabel('pengaturan', lang)}</option>
                 </select>
 
-                <div className="relative flex-1 min-w-[180px]">
+                <div className="relative w-full sm:flex-1 min-w-0">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -2885,22 +2895,22 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 7: PENGATURAN / SETTINGS (Admin Only, separate menu) */}
+        {/* TAB 7: PENGATURAN / SETTINGS */}
         {appState.isPengurus && activeTab === 'pengaturan' && (
           <SettingsPanel
             state={appState}
             activeUsername={adminUser?.username ?? null}
             activeDisplayName={adminUser?.displayName ?? null}
+            activeRole={appState.pengurusRole ?? adminUser?.role ?? null}
             adminUsers={adminUsers}
             hasEnvAdmin={hasEnvAdmin}
             lang={lang}
             onSaveSettings={handleSaveSettings}
             onCreateAdminUser={handleCreateAdminUser}
             onChangeAdminPassword={handleChangeAdminPassword}
+            onChangeUserRole={handleChangeUserRole}
             onDeleteAdminUser={handleDeleteAdminUser}
             onOpenCategoryManager={(type) => setCatManager({ open: true, type })}
-            onPushToSheet={handlePushToSheet}
-            onPullFromSheet={handlePullFromSheet}
             onAdminLogout={handleAdminLogout}
           />
         )}
@@ -2917,7 +2927,7 @@ export default function App() {
         </span>
       </footer>
 
-      {/* Mobile Fixed Bottom Thumb Navigation Bar (visible to Admin with all 7 tabs) */}
+      {/* Mobile Fixed Bottom Thumb Navigation Bar (visible to Admin & Pengurus with all 7 tabs) */}
       {appState.isPengurus && (
         <nav
           aria-label={isEn ? 'Mobile bottom navigation' : 'Navigasi bawah mobile'}
@@ -2936,12 +2946,12 @@ export default function App() {
                   setTxCategoryFilter('SEMUA');
                   setSearchQuery('');
                 }}
-                className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+                className={`flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium cursor-pointer ${
                   active ? 'text-teal-700 font-semibold' : 'text-slate-500'
                 }`}
               >
-                <Icon className="h-4.5 w-4.5" />
-                <span>{item.shortLabel}</span>
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="w-full truncate text-center leading-tight">{item.shortLabel}</span>
               </button>
             );
           })}
@@ -2979,6 +2989,7 @@ export default function App() {
         initialType={catManager.type}
         kasMasukCategories={appState.settings.kasMasukCategories}
         kasKeluarCategories={appState.settings.kasKeluarCategories}
+        canDelete={isAdmin}
         lang={lang}
         onClose={() => setCatManager((prev) => ({ ...prev, open: false }))}
         onSaveCategories={handleSaveCategories}

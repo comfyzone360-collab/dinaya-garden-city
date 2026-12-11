@@ -115,8 +115,8 @@ export function TransactionModal({
       aria-modal="true"
       aria-labelledby="tx-modal-title"
     >
-      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-lg overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-lg overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-4">
           <h2 id="tx-modal-title" className="font-display text-lg font-bold text-slate-900">
             {isEn ? 'Record Cash Transaction' : 'Catat Transaksi Kas'}
           </h2>
@@ -124,7 +124,7 @@ export function TransactionModal({
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'Tutup'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -135,7 +135,7 @@ export function TransactionModal({
             <button
               type="button"
               onClick={() => handleTypeChange('masuk')}
-              className={`min-h-[42px] rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[42px] rounded-md px-2 sm:px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 type === 'masuk'
                   ? 'bg-white text-teal-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -146,7 +146,7 @@ export function TransactionModal({
             <button
               type="button"
               onClick={() => handleTypeChange('keluar')}
-              className={`min-h-[42px] rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[42px] rounded-md px-2 sm:px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 type === 'keluar'
                   ? 'bg-white text-red-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -157,7 +157,7 @@ export function TransactionModal({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-medium text-slate-700">
                 {isEn ? 'Date' : 'Tanggal'}
               </label>
@@ -166,11 +166,11 @@ export function TransactionModal({
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 required
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+                className="mt-1 min-h-[44px] w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-medium text-slate-700">
                 {isEn ? 'Method' : 'Metode'}
               </label>
@@ -186,11 +186,11 @@ export function TransactionModal({
           </div>
 
           <div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-medium text-slate-700">
                 {isEn ? 'Category' : 'Kategori'}
               </label>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setUseManualCategory((v) => !v)}
@@ -328,17 +328,17 @@ export function TransactionModal({
 
           {error && <p className="text-xs font-medium text-red-600">{error}</p>}
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              className="flex-1 sm:flex-initial min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
               {isEn ? 'Cancel' : 'Batal'}
             </button>
             <button
               type="submit"
-              className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-semibold text-white whitespace-nowrap cursor-pointer ${
+              className={`flex-1 sm:flex-initial min-h-[44px] rounded-lg px-4 py-2 text-sm font-semibold text-white whitespace-nowrap cursor-pointer ${
                 type === 'masuk'
                   ? 'bg-teal-700 hover:bg-teal-800'
                   : 'bg-red-600 hover:bg-red-700'

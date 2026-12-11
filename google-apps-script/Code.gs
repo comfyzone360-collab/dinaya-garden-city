@@ -108,6 +108,7 @@ var DINAYA_HEADERS = {
     'Nama_Tampilan',
     'Hash_Password',
     'Salt',
+    'Peran',
     'Dibuat_Pada',
     'Diperbarui_Pada',
   ],
@@ -411,7 +412,7 @@ function ensureCoreTabsExist_(ss, applyFormatting) {
         sheet.getRange('H:H').setNumberFormat('@');
         sheet.getRange('M:M').setNumberFormat('@');
       } else if (name === DINAYA_TABS.ADMIN_USERS) {
-        sheet.getRange('A:F').setNumberFormat('@');
+        sheet.getRange('A:G').setNumberFormat('@');
       }
 
       if (applyFormatting) {
@@ -493,6 +494,15 @@ function setupDataValidation() {
   if (keluarSheet) {
     keluarSheet.getRange('C2:C2000').setDataValidation(keluarCatRule);
     keluarSheet.getRange('G2:G2000').setDataValidation(methodRule);
+  }
+
+  var roleRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['admin', 'pengurus'], true)
+    .setAllowInvalid(false)
+    .build();
+  var usersSheet = ss.getSheetByName(DINAYA_TABS.ADMIN_USERS);
+  if (usersSheet) {
+    usersSheet.getRange('E2:E200').setDataValidation(roleRule);
   }
 }
 
@@ -799,7 +809,7 @@ function replaceSheetRows_(ss, tabName, headers, rows) {
     sheet.getRange('H:H').setNumberFormat('@');
     sheet.getRange('M:M').setNumberFormat('@');
   } else if (tabName === DINAYA_TABS.ADMIN_USERS) {
-    sheet.getRange('A:F').setNumberFormat('@');
+    sheet.getRange('A:G').setNumberFormat('@');
   } else if (tabName === DINAYA_TABS.DUES) {
     sheet.getRange('C:C').setNumberFormat('@');
   } else if (tabName === DINAYA_TABS.KAS_MASUK) {
@@ -934,11 +944,13 @@ function writeHistoriTab_(ss, auditLogs) {
 
 function writeAdminUsersTab_(ss, adminUsers) {
   var rows = adminUsers.map(function (u) {
+    var role = String(u.role || '').trim().toLowerCase() === 'pengurus' ? 'pengurus' : 'admin';
     return [
       String(u.username || '').trim().toLowerCase(),
       String(u.displayName || u.username || '').trim(),
       String(u.passwordHash || '').trim(),
       String(u.salt || '').trim(),
+      role,
       String(u.createdAt || '').trim(),
       String(u.updatedAt || '').trim(),
     ];
@@ -946,7 +958,7 @@ function writeAdminUsersTab_(ss, adminUsers) {
   replaceSheetRows_(ss, DINAYA_TABS.ADMIN_USERS, DINAYA_HEADERS.Akun_Pengurus, rows);
   var sheet = ss.getSheetByName(DINAYA_TABS.ADMIN_USERS);
   if (sheet) {
-    sheet.getRange('A:F').setNumberFormat('@');
+    sheet.getRange('A:G').setNumberFormat('@');
   }
 }
 
@@ -1110,7 +1122,8 @@ function readHistori_(ss) {
 function readAdminUsers_(ss) {
   var sheet = ss.getSheetByName(DINAYA_TABS.ADMIN_USERS);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues();
+  var colCount = Math.max(sheet.getLastColumn(), 7);
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(colCount, 7)).getValues();
   var list = [];
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
@@ -1118,13 +1131,19 @@ function readAdminUsers_(ss) {
     var passwordHash = String(r[2] || '').trim();
     var salt = String(r[3] || '').trim();
     if (!username || !passwordHash || !salt) continue;
+    var col4 = String(r[4] || '').trim().toLowerCase();
+    var hasRoleCol = col4 === 'admin' || col4 === 'pengurus';
+    var role = hasRoleCol ? col4 : 'admin';
+    var createdAt = String((hasRoleCol ? r[5] : r[4]) || '').trim() || new Date().toISOString();
+    var updatedAt = String((hasRoleCol ? r[6] : r[5]) || '').trim() || new Date().toISOString();
     list.push({
       username: username,
       displayName: String(r[1] || username).trim() || username,
       passwordHash: passwordHash,
       salt: salt,
-      createdAt: String(r[4] || '').trim() || new Date().toISOString(),
-      updatedAt: String(r[5] || '').trim() || new Date().toISOString(),
+      role: role,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
     });
   }
   return list;

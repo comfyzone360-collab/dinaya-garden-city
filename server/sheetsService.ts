@@ -78,7 +78,7 @@ const HEADERS = {
   ],
   SETTINGS: ['Kunci', 'Nilai'],
   HISTORI: ['ID', 'Waktu', 'Admin', 'Entitas', 'Aksi', 'ID_Target', 'Ringkasan', 'Detail'],
-  ADMIN_USERS: ['Username', 'Nama_Tampilan', 'Hash_Password', 'Salt', 'Dibuat_Pada', 'Diperbarui_Pada'],
+  ADMIN_USERS: ['Username', 'Nama_Tampilan', 'Hash_Password', 'Salt', 'Peran', 'Dibuat_Pada', 'Diperbarui_Pada'],
 } as const;
 
 export function extractSpreadsheetId(input: string): string | null {
@@ -333,6 +333,7 @@ function serializeAdminUsers(users: AdminUserRecord[] = []): (string | number)[]
       u.displayName || u.username,
       u.passwordHash,
       u.salt,
+      u.role === 'pengurus' ? 'pengurus' : 'admin',
       u.createdAt,
       u.updatedAt,
     ]),
@@ -492,7 +493,7 @@ export async function readStoreFromSheet(
     encodeRange(TAB_NAMES.KAS_KELUAR, 'A1:I5000'),
     encodeRange(TAB_NAMES.SETTINGS, 'A1:B50'),
     encodeRange(TAB_NAMES.HISTORI, 'A1:H2000'),
-    encodeRange(TAB_NAMES.ADMIN_USERS, 'A1:F200'),
+    encodeRange(TAB_NAMES.ADMIN_USERS, 'A1:G200'),
   ]
     .map((r) => `ranges=${r}`)
     .join('&');
@@ -675,13 +676,19 @@ export async function readStoreFromSheet(
     const passwordHash = String(row[2] ?? '').trim();
     const salt = String(row[3] ?? '').trim();
     if (!username || !passwordHash || !salt) continue;
+    const col4 = String(row[4] ?? '').trim().toLowerCase();
+    const hasRoleCol = col4 === 'admin' || col4 === 'pengurus';
+    const role = hasRoleCol ? (col4 as 'admin' | 'pengurus') : 'admin';
+    const createdAt = String((hasRoleCol ? row[5] : row[4]) ?? '').trim() || new Date().toISOString();
+    const updatedAt = String((hasRoleCol ? row[6] : row[5]) ?? '').trim() || new Date().toISOString();
     adminUsers.push({
       username,
       displayName: String(row[1] ?? username).trim() || username,
       passwordHash,
       salt,
-      createdAt: String(row[4] ?? '').trim() || new Date().toISOString(),
-      updatedAt: String(row[5] ?? '').trim() || new Date().toISOString(),
+      role,
+      createdAt,
+      updatedAt,
     });
   }
 
@@ -750,6 +757,7 @@ function normalizeAdminUsersList(raw: unknown): AdminUserRecord[] {
           : username,
       passwordHash,
       salt,
+      role: rec.role === 'pengurus' ? 'pengurus' : 'admin',
       createdAt:
         typeof rec.createdAt === 'string' && rec.createdAt.trim()
           ? rec.createdAt.trim()

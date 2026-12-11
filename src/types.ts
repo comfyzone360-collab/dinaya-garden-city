@@ -70,11 +70,14 @@ export interface SpreadsheetConfig {
   hasPendingSync?: boolean;
 }
 
+export type UserRole = 'admin' | 'pengurus';
+
 export interface AdminUserRecord {
   username: string;
   displayName: string;
   passwordHash: string;
   salt: string;
+  role: UserRole;
   createdAt: string;
   updatedAt: string;
 }
@@ -82,6 +85,7 @@ export interface AdminUserRecord {
 export interface PublicAdminUser {
   username: string;
   displayName: string;
+  role: UserRole;
   createdAt: string;
 }
 
@@ -124,6 +128,7 @@ export interface PublicAppState {
   };
   isPengurus: boolean;
   pengurusEmail: string | null;
+  pengurusRole: UserRole | null;
 }
 
 export const KAS_MASUK_CATEGORIES = [

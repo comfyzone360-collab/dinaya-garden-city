@@ -66,10 +66,10 @@ export function BlockDetailModal({
       aria-modal="true"
       aria-labelledby="block-detail-title"
     >
-      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-xl overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl">
+      <div className="max-h-[calc(100vh-74px)] sm:max-h-[calc(100vh-86px)] w-full max-w-xl overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
-          <div>
-            <h2 id="block-detail-title" className="font-display text-lg font-bold text-slate-900">
+          <div className="min-w-0">
+            <h2 id="block-detail-title" className="font-display text-base sm:text-lg font-bold text-slate-900">
               {isEn ? `Block ${blok} Details` : `Detail Blok ${blok}`} —{' '}
               {formatPeriodLabel(selectedPeriod, lang)}
             </h2>
@@ -86,18 +86,18 @@ export function BlockDetailModal({
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'Tutup'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-lg bg-slate-100 p-1">
+          <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto rounded-lg bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => setFilter('semua')}
-              className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold cursor-pointer ${
+              className={`min-w-0 min-h-[36px] rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                 filter === 'semua' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
@@ -106,7 +106,7 @@ export function BlockDetailModal({
             <button
               type="button"
               onClick={() => setFilter('belum')}
-              className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold cursor-pointer ${
+              className={`min-w-0 min-h-[36px] rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                 filter === 'belum' ? 'bg-white text-red-700 shadow-xs' : 'text-slate-600'
               }`}
             >
@@ -115,7 +115,7 @@ export function BlockDetailModal({
             <button
               type="button"
               onClick={() => setFilter('lunas')}
-              className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold cursor-pointer ${
+              className={`min-w-0 min-h-[36px] rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold truncate cursor-pointer ${
                 filter === 'lunas' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
               }`}
             >

@@ -27,6 +27,7 @@ import {
   generateRuntimeSecretHex,
   hashPassword,
   isValidUsername,
+  normalizeUserRole,
   normalizeUsername,
   signSessionToken,
   timingSafeEqualStrings,
@@ -41,6 +42,7 @@ import type {
   PaymentMethod,
   PublicAdminUser,
   Resident,
+  UserRole,
 } from './src/types.ts';
 
 dotenv.config();
@@ -77,6 +79,7 @@ setInterval(() => {
 interface VerifiedAdminUser {
   email: string;
   name: string;
+  role: UserRole;
 }
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -105,6 +108,7 @@ function toPublicAdminUsers(users: AdminUserRecord[] = []): PublicAdminUser[] {
   return users.map((u) => ({
     username: u.username,
     displayName: u.displayName,
+    role: u.role === 'pengurus' ? 'pengurus' : 'admin',
     createdAt: u.createdAt,
   }));
 }
@@ -134,6 +138,7 @@ async function verifySessionBearerToken(
       user: {
         email: envAdmin.username,
         name: verified.displayName || envAdmin.username,
+        role: 'admin',
       },
     };
   }
@@ -148,6 +153,7 @@ async function verifySessionBearerToken(
     user: {
       email: matched.username,
       name: matched.displayName || matched.username,
+      role: matched.role === 'pengurus' ? 'pengurus' : 'admin',
     },
   };
 }
@@ -162,6 +168,22 @@ async function requirePengurus(
     res.status(401).json({
       error: 'Sesi login tidak valid atau telah berakhir. Silakan login kembali.',
       code: 'AUTH_REQUIRED',
+    });
+    return null;
+  }
+  return auth;
+}
+
+async function requireAdmin(
+  req: Request,
+  res: Response,
+): Promise<{ token: string; user: VerifiedAdminUser } | null> {
+  const auth = await requirePengurus(req, res);
+  if (!auth) return null;
+  if (auth.user.role !== 'admin') {
+    res.status(403).json({
+      error: 'Akses ditolak. Fitur ini hanya untuk Admin.',
+      code: 'ADMIN_REQUIRED',
     });
     return null;
   }
@@ -256,7 +278,8 @@ app.get('/api/state', async (req, res) => {
   const auth = await verifySessionBearerToken(req, store);
   const isPengurus = Boolean(auth);
   const pengurusEmail = auth?.user.email ?? null;
-  res.json(toClientState(store, isPengurus, pengurusEmail));
+  const pengurusRole = auth?.user.role ?? null;
+  res.json(toClientState(store, isPengurus, pengurusEmail, pengurusRole));
 });
 
 // Username & Password Auth Endpoints
@@ -313,6 +336,7 @@ app.post('/api/auth/setup', async (req, res) => {
     displayName,
     passwordHash: hashHex,
     salt: saltHex,
+    role: 'admin',
     createdAt: now,
     updatedAt: now,
   };
@@ -324,7 +348,7 @@ app.post('/api/auth/setup', async (req, res) => {
     action: 'tambah',
     targetId: username,
     summary: `Membuat akun admin pertama (${username})`,
-    details: `Nama tampilan: ${displayName}`,
+    details: `Nama tampilan: ${displayName} · Peran: admin`,
   });
   await syncStoreSafely(
     store,
@@ -335,13 +359,13 @@ app.post('/api/auth/setup', async (req, res) => {
   saveStore(store);
 
   const token = await signSessionToken(
-    { username, displayName, exp: Date.now() + SESSION_TTL_MS },
+    { username, displayName, role: 'admin', exp: Date.now() + SESSION_TTL_MS },
     getSessionSecret(),
   );
   res.json({
     token,
-    user: { username, displayName },
-    state: toClientState(store, true, username),
+    user: { username, displayName, role: 'admin' },
+    state: toClientState(store, true, username, 'admin'),
     adminUsers: toPublicAdminUsers(store.adminUsers),
   });
 });
@@ -364,13 +388,18 @@ app.post('/api/auth/login', async (req, res) => {
       return;
     }
     const token = await signSessionToken(
-      { username: envAdmin.username, displayName: envAdmin.username, exp: Date.now() + SESSION_TTL_MS },
+      {
+        username: envAdmin.username,
+        displayName: envAdmin.username,
+        role: 'admin',
+        exp: Date.now() + SESSION_TTL_MS,
+      },
       getSessionSecret(),
     );
     res.json({
       token,
-      user: { username: envAdmin.username, displayName: envAdmin.username },
-      state: toClientState(store, true, envAdmin.username),
+      user: { username: envAdmin.username, displayName: envAdmin.username, role: 'admin' },
+      state: toClientState(store, true, envAdmin.username, 'admin'),
     });
     return;
   }
@@ -393,23 +422,29 @@ app.post('/api/auth/login', async (req, res) => {
     return;
   }
 
+  const userRole: UserRole = found.role === 'pengurus' ? 'pengurus' : 'admin';
   const token = await signSessionToken(
     {
       username: found.username,
       displayName: found.displayName || found.username,
+      role: userRole,
       exp: Date.now() + SESSION_TTL_MS,
     },
     getSessionSecret(),
   );
   res.json({
     token,
-    user: { username: found.username, displayName: found.displayName || found.username },
-    state: toClientState(store, true, found.username),
+    user: {
+      username: found.username,
+      displayName: found.displayName || found.username,
+      role: userRole,
+    },
+    state: toClientState(store, true, found.username, userRole),
   });
 });
 
 app.get('/api/auth/users', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
   const store = getStore();
   const envAdmin = getEnvAdminCredentials();
@@ -420,12 +455,13 @@ app.get('/api/auth/users', async (req, res) => {
 });
 
 app.post('/api/auth/users', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const username = normalizeUsername(req.body?.username);
   const displayName = cleanStr(req.body?.displayName, 80) || username;
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const role: UserRole = normalizeUserRole(req.body?.role, 'pengurus');
 
   if (!isValidUsername(username)) {
     res.status(400).json({
@@ -456,6 +492,7 @@ app.post('/api/auth/users', async (req, res) => {
     displayName,
     passwordHash: hashHex,
     salt: saltHex,
+    role,
     createdAt: now,
     updatedAt: now,
   });
@@ -466,8 +503,8 @@ app.post('/api/auth/users', async (req, res) => {
     entity: 'pengaturan',
     action: 'tambah',
     targetId: username,
-    summary: `Menambah akun pengurus (${username})`,
-    details: `Nama: ${displayName}`,
+    summary: `Menambah akun ${role} (${username})`,
+    details: `Nama: ${displayName} · Peran: ${role}`,
   });
   await syncStoreSafely(
     store,
@@ -481,7 +518,7 @@ app.post('/api/auth/users', async (req, res) => {
 });
 
 app.patch('/api/auth/users/:username/password', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const targetUsername = normalizeUsername(req.params.username);
@@ -495,7 +532,7 @@ app.patch('/api/auth/users/:username/password', async (req, res) => {
   const users = [...(store.adminUsers ?? [])];
   const idx = users.findIndex((u) => u.username === targetUsername);
   if (idx === -1) {
-    res.status(404).json({ error: 'Akun pengurus tidak ditemukan.' });
+    res.status(404).json({ error: 'Akun tidak ditemukan.' });
     return;
   }
 
@@ -526,8 +563,52 @@ app.patch('/api/auth/users/:username/password', async (req, res) => {
   res.json({ users: toPublicAdminUsers(users) });
 });
 
+app.patch('/api/auth/users/:username/role', async (req, res) => {
+  const auth = await requireAdmin(req, res);
+  if (!auth) return;
+
+  const targetUsername = normalizeUsername(req.params.username);
+  if (targetUsername === auth.user.email) {
+    res.status(400).json({ error: 'Tidak dapat mengubah peran akun yang sedang digunakan.' });
+    return;
+  }
+  const nextRole = normalizeUserRole(req.body?.role, 'pengurus');
+
+  const store = getStore();
+  const users = [...(store.adminUsers ?? [])];
+  const idx = users.findIndex((u) => u.username === targetUsername);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Akun tidak ditemukan.' });
+    return;
+  }
+
+  users[idx] = {
+    ...users[idx],
+    role: nextRole,
+    updatedAt: new Date().toISOString(),
+  };
+  store.adminUsers = users;
+  appendAuditLog(store, {
+    actorEmail: auth.user.email,
+    entity: 'pengaturan',
+    action: 'ubah',
+    targetId: targetUsername,
+    summary: `Mengubah peran akun (${targetUsername}) menjadi ${nextRole}`,
+    details: `Peran baru: ${nextRole}`,
+  });
+  await syncStoreSafely(
+    store,
+    (spreadsheetId) =>
+      writeAdminUsersTabToSheet(auth.token, spreadsheetId, store.adminUsers ?? [], store.auditLogs),
+    auth.token,
+  );
+  saveStore(store);
+  broadcastStateChanged();
+  res.json({ users: toPublicAdminUsers(users) });
+});
+
 app.delete('/api/auth/users/:username', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const targetUsername = normalizeUsername(req.params.username);
@@ -537,14 +618,9 @@ app.delete('/api/auth/users/:username', async (req, res) => {
   }
 
   const store = getStore();
-  const envAdmin = getEnvAdminCredentials();
   const users = [...(store.adminUsers ?? [])];
   if (!users.some((u) => u.username === targetUsername)) {
-    res.status(404).json({ error: 'Akun pengurus tidak ditemukan.' });
-    return;
-  }
-  if (users.length <= 1 && !envAdmin) {
-    res.status(400).json({ error: 'Minimal harus tersisa satu akun admin.' });
+    res.status(404).json({ error: 'Akun tidak ditemukan.' });
     return;
   }
 
@@ -554,8 +630,8 @@ app.delete('/api/auth/users/:username', async (req, res) => {
     entity: 'pengaturan',
     action: 'hapus',
     targetId: targetUsername,
-    summary: `Menghapus akun pengurus (${targetUsername})`,
-    details: 'Akses login dicabut',
+    summary: `Menghapus akun (${targetUsername})`,
+    details: 'Akses login dicabut oleh admin',
   });
   await syncStoreSafely(
     store,
@@ -570,7 +646,7 @@ app.delete('/api/auth/users/:username', async (req, res) => {
 
 // Spreadsheet management endpoints
 app.post('/api/sheets/create', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const title = cleanStr(req.body?.title, 120) || 'Database Kas Dinaya Garden City';
@@ -605,7 +681,7 @@ app.post('/api/sheets/create', async (req, res) => {
     saveStore(store);
     broadcastStateChanged();
     res.json({
-      state: toClientState(store, true, auth.user.email),
+      state: toClientState(store, true, auth.user.email, auth.user.role),
       spreadsheet: store.spreadsheet,
     });
   } catch (err) {
@@ -620,7 +696,7 @@ app.post('/api/sheets/create', async (req, res) => {
 });
 
 app.post('/api/sheets/connect', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const rawInput = cleanStr(req.body?.spreadsheetUrlOrId, 300);
@@ -685,7 +761,7 @@ app.post('/api/sheets/connect', async (req, res) => {
     saveStore(store);
     broadcastStateChanged();
     res.json({
-      state: toClientState(store, true, auth.user.email),
+      state: toClientState(store, true, auth.user.email, auth.user.role),
       hadExistingData: sheetData.hadExistingData,
     });
   } catch (err) {
@@ -700,7 +776,7 @@ app.post('/api/sheets/connect', async (req, res) => {
 });
 
 app.post('/api/sheets/sync', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const store = getStore();
@@ -738,7 +814,7 @@ app.post('/api/sheets/sync', async (req, res) => {
 
     saveStore(store);
     broadcastStateChanged();
-    res.json({ state: toClientState(store, true, auth.user.email) });
+    res.json({ state: toClientState(store, true, auth.user.email, auth.user.role) });
   } catch (err) {
     const status = (err as { status?: number }).status || 500;
     res.status(status === 401 ? 401 : 502).json({
@@ -748,7 +824,7 @@ app.post('/api/sheets/sync', async (req, res) => {
 });
 
 app.post('/api/sheets/push', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const store = getStore();
@@ -771,7 +847,7 @@ app.post('/api/sheets/push', async (req, res) => {
     store.spreadsheet.lastSyncedAt = new Date().toISOString();
     saveStore(store);
     broadcastStateChanged();
-    res.json({ state: toClientState(store, true, auth.user.email) });
+    res.json({ state: toClientState(store, true, auth.user.email, auth.user.role) });
   } catch (err) {
     const status = (err as { status?: number }).status || 500;
     res.status(status === 401 ? 401 : 502).json({
@@ -782,7 +858,7 @@ app.post('/api/sheets/push', async (req, res) => {
 
 // Google Apps Script (/exec) integration endpoints
 app.post('/api/apps-script/connect', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const rawUrl = cleanStr(req.body?.appsScriptUrl, 500) || DEFAULT_APPS_SCRIPT_URL;
@@ -842,7 +918,7 @@ app.post('/api/apps-script/connect', async (req, res) => {
     saveStore(store);
     broadcastStateChanged();
     res.json({
-      state: toClientState(store, true, auth.user.email),
+      state: toClientState(store, true, auth.user.email, auth.user.role),
       hadExistingData: pulled.hadExistingData,
     });
   } catch (err) {
@@ -854,7 +930,7 @@ app.post('/api/apps-script/connect', async (req, res) => {
 });
 
 app.post('/api/apps-script/pull', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const store = getStore();
@@ -910,7 +986,7 @@ app.post('/api/apps-script/pull', async (req, res) => {
 
     saveStore(store);
     broadcastStateChanged();
-    res.json({ state: toClientState(store, true, auth.user.email) });
+    res.json({ state: toClientState(store, true, auth.user.email, auth.user.role) });
   } catch (err) {
     const status = (err as { status?: number }).status || 500;
     res.status(status === 403 ? 403 : 502).json({
@@ -920,7 +996,7 @@ app.post('/api/apps-script/pull', async (req, res) => {
 });
 
 app.post('/api/apps-script/push', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const store = getStore();
@@ -964,7 +1040,7 @@ app.post('/api/apps-script/push', async (req, res) => {
 
     saveStore(store);
     broadcastStateChanged();
-    res.json({ state: toClientState(store, true, auth.user.email) });
+    res.json({ state: toClientState(store, true, auth.user.email, auth.user.role) });
   } catch (err) {
     const status = (err as { status?: number }).status || 500;
     res.status(status === 403 ? 403 : 502).json({
@@ -980,6 +1056,13 @@ app.post('/api/dues/toggle', async (req, res) => {
 
   const residentId = cleanStr(req.body?.residentId, 32);
   const action = req.body?.action === 'unpay' ? 'unpay' : 'pay';
+  if (action === 'unpay' && auth.user.role !== 'admin') {
+    res.status(403).json({
+      error: 'Akses ditolak. Hanya Admin yang dapat membatalkan atau menghapus pembayaran iuran.',
+      code: 'ADMIN_REQUIRED',
+    });
+    return;
+  }
   const method: PaymentMethod = req.body?.method === 'Tunai' ? 'Tunai' : 'Transfer';
   const note = cleanStr(req.body?.note, 200);
   const paidAt = cleanStr(req.body?.paidAt, 10) || new Date().toISOString().slice(0, 10);
@@ -1109,7 +1192,7 @@ app.post('/api/dues/toggle', async (req, res) => {
   saveStore(store);
   broadcastStateChanged();
   res.json({
-    state: toClientState(store, true, auth.user.email),
+    state: toClientState(store, true, auth.user.email, auth.user.role),
     createdPayments,
   });
 });
@@ -1191,12 +1274,12 @@ app.post('/api/transactions', async (req, res) => {
 
   saveStore(store);
   broadcastStateChanged();
-  res.json({ state: toClientState(store, true, auth.user.email), transaction: newTx });
+  res.json({ state: toClientState(store, true, auth.user.email, auth.user.role), transaction: newTx });
 });
 
-// Delete transaction (and linked dues payment if any)
+// Delete transaction (and linked dues payment if any) — Admin only
 app.delete('/api/transactions/:id', async (req, res) => {
-  const auth = await requirePengurus(req, res);
+  const auth = await requireAdmin(req, res);
   if (!auth) return;
 
   const txId = cleanStr(req.params.id, 64);
@@ -1226,7 +1309,7 @@ app.delete('/api/transactions/:id', async (req, res) => {
 
   saveStore(store);
   broadcastStateChanged();
-  res.json({ state: toClientState(store, true, auth.user.email) });
+  res.json({ state: toClientState(store, true, auth.user.email, auth.user.role) });
 });
 
 // Add or Update Resident
@@ -1288,7 +1371,7 @@ app.post('/api/residents', async (req, res) => {
 
   saveStore(store);
   broadcastStateChanged();
-  res.json({ state: toClientState(store, true, auth.user.email), resident: newResident });
+  res.json({ state: toClientState(store, true, auth.user.email, auth.user.role), resident: newResident });
 });
 
 app.patch('/api/residents/:id', async (req, res) => {
@@ -1361,7 +1444,7 @@ app.patch('/api/residents/:id', async (req, res) => {
 
   saveStore(store);
   broadcastStateChanged();
-  res.json({ state: toClientState(store, true, auth.user.email), resident: updated });
+  res.json({ state: toClientState(store, true, auth.user.email, auth.user.role), resident: updated });
 });
 
 // Update community settings (dues amount, treasurer, bank info, allowed pengurus emails)
@@ -1380,12 +1463,15 @@ app.patch('/api/settings', async (req, res) => {
     return;
   }
 
+  const isAdminUser = auth.user.role === 'admin';
   const cleanCats = (raw: unknown, fallback: string[]): string[] => {
     if (!Array.isArray(raw)) return fallback;
     const cleaned = raw
       .map((c) => cleanStr(c, 80))
       .filter(Boolean);
-    return cleaned.length > 0 ? Array.from(new Set(cleaned)).slice(0, 30) : fallback;
+    if (cleaned.length === 0) return fallback;
+    const merged = isAdminUser ? cleaned : [...fallback, ...cleaned];
+    return Array.from(new Set(merged)).slice(0, 30);
   };
 
   store.settings = {
@@ -1411,7 +1497,7 @@ app.patch('/api/settings', async (req, res) => {
     updatedAt: new Date().toISOString(),
   };
 
-  if (store.spreadsheet && Array.isArray(req.body?.allowedEmails)) {
+  if (isAdminUser && store.spreadsheet && Array.isArray(req.body?.allowedEmails)) {
     const cleanedEmails = (req.body.allowedEmails as unknown[])
       .map((e) => cleanStr(e, 120).toLowerCase())
       .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
@@ -1440,7 +1526,7 @@ app.patch('/api/settings', async (req, res) => {
   saveStore(store);
   broadcastStateChanged();
   res.json({
-    state: toClientState(store, true, auth.user.email),
+    state: toClientState(store, true, auth.user.email, auth.user.role),
     allowedEmails: store.spreadsheet?.allowedEmails ?? [],
   });
 });
@@ -1451,8 +1537,9 @@ app.get('/api/pengurus/meta', async (req, res) => {
   const store = getStore();
   const envAdmin = getEnvAdminCredentials();
   res.json({
+    role: auth.user.role,
     allowedEmails: store.spreadsheet?.allowedEmails ?? [auth.user.email],
-    adminUsers: toPublicAdminUsers(store.adminUsers ?? []),
+    adminUsers: auth.user.role === 'admin' ? toPublicAdminUsers(store.adminUsers ?? []) : [],
     hasEnvAdmin: Boolean(envAdmin),
   });
 });
