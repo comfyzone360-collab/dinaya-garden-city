@@ -67,10 +67,15 @@ const KV_STORE_KEY = 'dinaya_store_v1';
 const MAX_JSON_BYTES = 262_144;
 const SEED_CSV_PATH = '/assets/aistudio/Data_Warga_Dinaya_Garden_City_de72e015.csv';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const RUNTIME_SESSION_SECRET = generateRuntimeSecretHex();
+let runtimeSessionSecret: string | null = null;
 
 function getSessionSecret(env: Env): string {
-  return (env.SESSION_SECRET || '').trim() || RUNTIME_SESSION_SECRET;
+  const fromEnv = (env.SESSION_SECRET || '').trim();
+  if (fromEnv) return fromEnv;
+  if (!runtimeSessionSecret) {
+    runtimeSessionSecret = generateRuntimeSecretHex();
+  }
+  return runtimeSessionSecret;
 }
 
 function getEnvAdminCredentials(env: Env): { username: string; password: string } | null {

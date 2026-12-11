@@ -76,8 +76,17 @@ interface VerifiedAdminUser {
   name: string;
 }
 
-const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || generateRuntimeSecretHex();
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let runtimeSessionSecret: string | null = null;
+
+function getSessionSecret(): string {
+  const fromEnv = (process.env.SESSION_SECRET || '').trim();
+  if (fromEnv) return fromEnv;
+  if (!runtimeSessionSecret) {
+    runtimeSessionSecret = generateRuntimeSecretHex();
+  }
+  return runtimeSessionSecret;
+}
 
 function getEnvAdminCredentials(): { username: string; password: string } | null {
   const password = (process.env.ADMIN_PASSWORD || process.env.PENGURUS_PASSCODE || '').trim();
@@ -110,7 +119,7 @@ async function verifySessionBearerToken(
     return null;
   }
 
-  const verified = await verifySessionToken(token, SESSION_SECRET);
+  const verified = await verifySessionToken(token, getSessionSecret());
   if (!verified) {
     return null;
   }
@@ -287,7 +296,7 @@ app.post('/api/auth/setup', async (req, res) => {
 
   const token = await signSessionToken(
     { username, displayName, exp: Date.now() + SESSION_TTL_MS },
-    SESSION_SECRET,
+    getSessionSecret(),
   );
   res.json({
     token,
@@ -316,7 +325,7 @@ app.post('/api/auth/login', async (req, res) => {
     }
     const token = await signSessionToken(
       { username: envAdmin.username, displayName: envAdmin.username, exp: Date.now() + SESSION_TTL_MS },
-      SESSION_SECRET,
+      getSessionSecret(),
     );
     res.json({
       token,
@@ -344,7 +353,7 @@ app.post('/api/auth/login', async (req, res) => {
       displayName: found.displayName || found.username,
       exp: Date.now() + SESSION_TTL_MS,
     },
-    SESSION_SECRET,
+    getSessionSecret(),
   );
   res.json({
     token,
