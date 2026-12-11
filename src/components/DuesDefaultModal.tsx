@@ -81,7 +81,7 @@ export function DuesDefaultModal({
               id="default-dues-input"
               type="number"
               min={1000}
-              step={5000}
+              step={1}
               value={amountInput}
               onChange={(e) => setAmountInput(e.target.value)}
               required

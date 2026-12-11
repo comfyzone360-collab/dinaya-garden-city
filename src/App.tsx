@@ -297,7 +297,7 @@ export default function App() {
   );
 
   const handleGoogleLogin = async () => {
-    const { user, accessToken: newToken } = await googleSignIn();
+    const { user, accessToken: newToken } = await googleSignIn(lang);
     setGoogleEmail(user.email ?? null);
     setAccessToken(newToken);
     await fetchState(newToken);
@@ -2704,7 +2704,6 @@ export default function App() {
                   <option value="kas_keluar">{getAuditEntityLabel('kas_keluar', lang)}</option>
                   <option value="warga">{getAuditEntityLabel('warga', lang)}</option>
                   <option value="pengaturan">{getAuditEntityLabel('pengaturan', lang)}</option>
-                  <option value="spreadsheet">{getAuditEntityLabel('spreadsheet', lang)}</option>
                 </select>
 
                 <div className="relative flex-1 min-w-[180px]">

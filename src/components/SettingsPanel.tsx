@@ -90,7 +90,7 @@ export function SettingsPanel({
               <input
                 type="number"
                 min={1000}
-                step={5000}
+                step={1}
                 value={duesAmount}
                 onChange={(e) => setDuesAmount(e.target.value)}
                 required

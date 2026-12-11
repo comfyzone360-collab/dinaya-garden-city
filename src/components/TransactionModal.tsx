@@ -294,8 +294,8 @@ export function TransactionModal({
             </label>
             <input
               type="number"
-              min={1000}
-              step={1000}
+              min={1}
+              step={1}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               placeholder={isEn ? 'Example: 250000' : 'Contoh: 250000'}

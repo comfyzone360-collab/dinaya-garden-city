@@ -258,7 +258,7 @@ export function DuesPayModal({
                 <input
                   type="number"
                   min={1000}
-                  step={1000}
+                  step={1}
                   value={amountPerMonth}
                   onChange={(e) => setAmountPerMonth(e.target.value)}
                   required

@@ -143,31 +143,24 @@ export function toClientState(
         },
   );
 
+  const sanitizedAuditLogs = isPengurus
+    ? store.auditLogs.filter((log) => log.entity !== 'spreadsheet')
+    : [];
+
   return {
     residents: sanitizedResidents,
     duesPayments: store.duesPayments,
     transactions: store.transactions,
-    auditLogs: isPengurus ? store.auditLogs : [],
+    auditLogs: sanitizedAuditLogs,
     settings: store.settings,
-    spreadsheet: store.spreadsheet
-      ? {
-          connected: true,
-          spreadsheetId: store.spreadsheet.spreadsheetId,
-          spreadsheetUrl: store.spreadsheet.spreadsheetUrl,
-          title: store.spreadsheet.title,
-          lastSyncedAt: store.spreadsheet.lastSyncedAt,
-          linkedByEmail: store.spreadsheet.linkedByEmail,
-          appsScriptUrl: store.spreadsheet.appsScriptUrl ?? DEFAULT_APPS_SCRIPT_URL,
-        }
-      : {
-          connected: false,
-          spreadsheetId: '',
-          spreadsheetUrl: '',
-          title: '',
-          lastSyncedAt: '',
-          linkedByEmail: '',
-          appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
-        },
+    spreadsheet: {
+      connected: Boolean(store.spreadsheet),
+      spreadsheetId: '',
+      spreadsheetUrl: '',
+      title: '',
+      lastSyncedAt: store.spreadsheet?.lastSyncedAt ?? '',
+      linkedByEmail: '',
+    },
     isPengurus,
     pengurusEmail,
   };

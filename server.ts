@@ -19,7 +19,7 @@ import {
   writeResidentsTabToSheet,
   writeSettingsTabToSheet,
 } from './server/sheetsService.ts';
-import { DEFAULT_APPS_SCRIPT_URL } from './shared/storeUtils.ts';
+import { DEFAULT_APPS_SCRIPT_URL, type PersistedStore } from './shared/storeUtils.ts';
 import { appendAuditLog, getStore, saveStore, toClientState } from './server/store.ts';
 import type { CashTransaction, DuesPayment, PaymentMethod, Resident } from './src/types.ts';
 
@@ -159,6 +159,32 @@ function parsePositiveAmount(val: unknown): number | null {
     return null;
   }
   return Math.round(num);
+}
+
+async function syncStoreSafely(
+  store: PersistedStore,
+  directWriter: (spreadsheetId: string) => Promise<void>,
+): Promise<void> {
+  if (!store.spreadsheet) return;
+  try {
+    if (store.spreadsheet.spreadsheetId) {
+      await directWriter(store.spreadsheet.spreadsheetId);
+      store.spreadsheet.lastSyncedAt = new Date().toISOString();
+      return;
+    }
+  } catch (err) {
+    console.warn('[sheets-sync] Direct sync skipped:', err instanceof Error ? err.message : err);
+  }
+
+  const appsScriptUrl = store.spreadsheet.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
+  if (isValidAppsScriptUrl(appsScriptUrl)) {
+    try {
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store);
+      store.spreadsheet.lastSyncedAt = pushed.syncedAt;
+    } catch (err) {
+      console.warn('[sheets-sync] Apps Script fallback skipped:', err instanceof Error ? err.message : err);
+    }
+  }
 }
 
 // SSE stream
@@ -606,9 +632,6 @@ app.post('/api/dues/toggle', async (req, res) => {
     return;
   }
 
-  const prevDues = [...store.duesPayments];
-  const prevTxs = [...store.transactions];
-  const prevLogs = [...store.auditLogs];
   const createdPayments: DuesPayment[] = [];
 
   if (action === 'unpay') {
@@ -700,24 +723,9 @@ app.post('/api/dues/toggle', async (req, res) => {
     });
   }
 
-  if (store.spreadsheet) {
-    try {
-      await writeLedgerTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
-      store.spreadsheet.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      store.duesPayments = prevDues;
-      store.transactions = prevTxs;
-      store.auditLogs = prevLogs;
-      const status = (err as { status?: number }).status || 500;
-      res.status(status === 401 ? 401 : 502).json({
-        error:
-          err instanceof Error
-            ? `Gagal menulis ke Google Sheets: ${err.message}`
-            : 'Gagal menyimpan ke Google Sheets.',
-      });
-      return;
-    }
-  }
+  await syncStoreSafely(store, (spreadsheetId) =>
+    writeLedgerTabsToSheet(auth.token, spreadsheetId, store),
+  );
 
   saveStore(store);
   broadcastStateChanged();
@@ -749,9 +757,6 @@ app.post('/api/transactions', async (req, res) => {
   }
 
   const store = getStore();
-  const prevTxs = [...store.transactions];
-  const prevSettings = { ...store.settings };
-  const prevLogs = [...store.auditLogs];
   let settingsChanged = false;
 
   if (saveCategory) {
@@ -794,27 +799,12 @@ app.post('/api/transactions', async (req, res) => {
     details: `${description} · Rp ${amount.toLocaleString('id-ID')} (${method}) · ${newTx.counterparty}`,
   });
 
-  if (store.spreadsheet) {
-    try {
-      await writeLedgerTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
-      if (settingsChanged) {
-        await writeSettingsTabToSheet(auth.token, store.spreadsheet.spreadsheetId, store.settings);
-      }
-      store.spreadsheet.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      store.transactions = prevTxs;
-      store.settings = prevSettings;
-      store.auditLogs = prevLogs;
-      const status = (err as { status?: number }).status || 500;
-      res.status(status === 401 ? 401 : 502).json({
-        error:
-          err instanceof Error
-            ? `Gagal menulis ke Google Sheets: ${err.message}`
-            : 'Gagal menyimpan transaksi ke Google Sheets.',
-      });
-      return;
+  await syncStoreSafely(store, async (spreadsheetId) => {
+    await writeLedgerTabsToSheet(auth.token, spreadsheetId, store);
+    if (settingsChanged) {
+      await writeSettingsTabToSheet(auth.token, spreadsheetId, store.settings);
     }
-  }
+  });
 
   saveStore(store);
   broadcastStateChanged();
@@ -834,10 +824,6 @@ app.delete('/api/transactions/:id', async (req, res) => {
     return;
   }
 
-  const prevDues = [...store.duesPayments];
-  const prevTxs = [...store.transactions];
-  const prevLogs = [...store.auditLogs];
-
   store.transactions = store.transactions.filter((t) => t.id !== txId);
   store.duesPayments = store.duesPayments.filter((d) => d.transactionId !== txId);
   appendAuditLog(store, {
@@ -849,24 +835,9 @@ app.delete('/api/transactions/:id', async (req, res) => {
     details: `${existing.description} · Rp ${existing.amount.toLocaleString('id-ID')} (${existing.date})`,
   });
 
-  if (store.spreadsheet) {
-    try {
-      await writeLedgerTabsToSheet(auth.token, store.spreadsheet.spreadsheetId, store);
-      store.spreadsheet.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      store.duesPayments = prevDues;
-      store.transactions = prevTxs;
-      store.auditLogs = prevLogs;
-      const status = (err as { status?: number }).status || 500;
-      res.status(status === 401 ? 401 : 502).json({
-        error:
-          err instanceof Error
-            ? `Gagal menghapus di Google Sheets: ${err.message}`
-            : 'Gagal menghapus transaksi di Google Sheets.',
-      });
-      return;
-    }
-  }
+  await syncStoreSafely(store, (spreadsheetId) =>
+    writeLedgerTabsToSheet(auth.token, spreadsheetId, store),
+  );
 
   saveStore(store);
   broadcastStateChanged();
@@ -888,9 +859,6 @@ app.post('/api/residents', async (req, res) => {
   }
 
   const store = getStore();
-  const prevResidents = [...store.residents];
-  const prevLogs = [...store.auditLogs];
-
   const paddedNum = /^\d+$/.test(noRumah) ? noRumah.padStart(2, '0') : noRumah;
   const id = `${blok}-${paddedNum}`;
   if (store.residents.some((r) => r.id === id)) {
@@ -926,28 +894,9 @@ app.post('/api/residents', async (req, res) => {
     details: `Status: ${newResident.statusRumah}${newResident.namaPengontrak ? ` · Pengontrak: ${newResident.namaPengontrak}` : ''}`,
   });
 
-  if (store.spreadsheet) {
-    try {
-      await writeResidentsTabToSheet(
-        auth.token,
-        store.spreadsheet.spreadsheetId,
-        store.residents,
-        store.auditLogs,
-      );
-      store.spreadsheet.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      store.residents = prevResidents;
-      store.auditLogs = prevLogs;
-      const status = (err as { status?: number }).status || 500;
-      res.status(status === 401 ? 401 : 502).json({
-        error:
-          err instanceof Error
-            ? `Gagal menyimpan warga ke Google Sheets: ${err.message}`
-            : 'Gagal menyimpan data warga ke Google Sheets.',
-      });
-      return;
-    }
-  }
+  await syncStoreSafely(store, (spreadsheetId) =>
+    writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+  );
 
   saveStore(store);
   broadcastStateChanged();
@@ -966,8 +915,6 @@ app.patch('/api/residents/:id', async (req, res) => {
     return;
   }
 
-  const prevResidents = [...store.residents];
-  const prevLogs = [...store.auditLogs];
   const current = store.residents[idx];
   const updated: Resident = {
     ...current,
@@ -1017,28 +964,9 @@ app.patch('/api/residents/:id', async (req, res) => {
     details: changes.join(' · ') || 'Pembaruan profil unit',
   });
 
-  if (store.spreadsheet) {
-    try {
-      await writeResidentsTabToSheet(
-        auth.token,
-        store.spreadsheet.spreadsheetId,
-        store.residents,
-        store.auditLogs,
-      );
-      store.spreadsheet.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      store.residents = prevResidents;
-      store.auditLogs = prevLogs;
-      const status = (err as { status?: number }).status || 500;
-      res.status(status === 401 ? 401 : 502).json({
-        error:
-          err instanceof Error
-            ? `Gagal memperbarui warga di Google Sheets: ${err.message}`
-            : 'Gagal memperbarui data warga di Google Sheets.',
-      });
-      return;
-    }
-  }
+  await syncStoreSafely(store, (spreadsheetId) =>
+    writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+  );
 
   saveStore(store);
   broadcastStateChanged();
@@ -1051,10 +979,6 @@ app.patch('/api/settings', async (req, res) => {
   if (!auth) return;
 
   const store = getStore();
-  const prevSettings = { ...store.settings };
-  const prevSpreadsheet = store.spreadsheet ? { ...store.spreadsheet } : null;
-  const prevLogs = [...store.auditLogs];
-
   const monthlyDuesAmount =
     req.body?.monthlyDuesAmount !== undefined
       ? parsePositiveAmount(req.body.monthlyDuesAmount)
@@ -1115,29 +1039,9 @@ app.patch('/api/settings', async (req, res) => {
     details: `Iuran: Rp ${store.settings.monthlyDuesAmount.toLocaleString('id-ID')} · Bendahara: ${store.settings.treasurerName || '-'}`,
   });
 
-  if (store.spreadsheet) {
-    try {
-      await writeSettingsTabToSheet(
-        auth.token,
-        store.spreadsheet.spreadsheetId,
-        store.settings,
-        store.auditLogs,
-      );
-      store.spreadsheet.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      store.settings = prevSettings;
-      store.spreadsheet = prevSpreadsheet;
-      store.auditLogs = prevLogs;
-      const status = (err as { status?: number }).status || 500;
-      res.status(status === 401 ? 401 : 502).json({
-        error:
-          err instanceof Error
-            ? `Gagal menyimpan pengaturan ke Google Sheets: ${err.message}`
-            : 'Gagal menyimpan pengaturan ke Google Sheets.',
-      });
-      return;
-    }
-  }
+  await syncStoreSafely(store, (spreadsheetId) =>
+    writeSettingsTabToSheet(auth.token, spreadsheetId, store.settings, store.auditLogs),
+  );
 
   saveStore(store);
   broadcastStateChanged();
