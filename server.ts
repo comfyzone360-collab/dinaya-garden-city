@@ -9,10 +9,12 @@ import {
   createDinayaSpreadsheet,
   ensureSpreadsheetTabs,
   extractSpreadsheetId,
+  hydrateAdminUsersFromAppsScript,
   isValidAppsScriptUrl,
   pullStoreFromAppsScript,
   pushStoreToAppsScript,
   readStoreFromSheet,
+  writeAdminUsersTabToSheet,
   writeAllStoreTabsToSheet,
   writeAuditTabToSheet,
   writeLedgerTabsToSheet,
@@ -213,6 +215,16 @@ async function syncStoreSafely(
   }
 }
 
+async function hydrateAdminUsersIfEmpty(store: PersistedStore): Promise<boolean> {
+  if ((store.adminUsers ?? []).length > 0) return false;
+  const appsScriptUrl = store.spreadsheet?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
+  if (!isValidAppsScriptUrl(appsScriptUrl)) return false;
+  const remoteUsers = await hydrateAdminUsersFromAppsScript(appsScriptUrl);
+  if (remoteUsers.length === 0) return false;
+  store.adminUsers = remoteUsers;
+  return true;
+}
+
 // SSE stream
 app.get('/api/stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -236,9 +248,14 @@ app.get('/api/state', async (req, res) => {
 });
 
 // Username & Password Auth Endpoints
-app.get('/api/auth/status', (_req, res) => {
+app.get('/api/auth/status', async (_req, res) => {
   const store = getStore();
   const envAdmin = getEnvAdminCredentials();
+  if (!envAdmin && (store.adminUsers ?? []).length === 0) {
+    if (await hydrateAdminUsersIfEmpty(store)) {
+      saveStore(store);
+    }
+  }
   res.json({
     hasAdmins: (store.adminUsers ?? []).length > 0 || Boolean(envAdmin),
     hasEnvAdmin: Boolean(envAdmin),
@@ -248,6 +265,11 @@ app.get('/api/auth/status', (_req, res) => {
 app.post('/api/auth/setup', async (req, res) => {
   const store = getStore();
   const envAdmin = getEnvAdminCredentials();
+  if (!envAdmin && (store.adminUsers ?? []).length === 0) {
+    if (await hydrateAdminUsersIfEmpty(store)) {
+      saveStore(store);
+    }
+  }
   if (envAdmin || (store.adminUsers ?? []).length > 0) {
     res.status(409).json({
       error: 'Akun admin sudah terdaftar. Silakan login menggunakan username dan password.',
@@ -292,6 +314,12 @@ app.post('/api/auth/setup', async (req, res) => {
     summary: `Membuat akun admin pertama (${username})`,
     details: `Nama tampilan: ${displayName}`,
   });
+  await syncStoreSafely(
+    store,
+    (spreadsheetId) =>
+      writeAdminUsersTabToSheet('dny.setup', spreadsheetId, store.adminUsers ?? [], store.auditLogs),
+    'dny.setup',
+  );
   saveStore(store);
 
   const token = await signSessionToken(
@@ -333,6 +361,12 @@ app.post('/api/auth/login', async (req, res) => {
       state: toClientState(store, true, envAdmin.username),
     });
     return;
+  }
+
+  if ((store.adminUsers ?? []).length === 0) {
+    if (await hydrateAdminUsersIfEmpty(store)) {
+      saveStore(store);
+    }
   }
 
   const found = (store.adminUsers ?? []).find((u) => u.username === username);
@@ -423,6 +457,12 @@ app.post('/api/auth/users', async (req, res) => {
     summary: `Menambah akun pengurus (${username})`,
     details: `Nama: ${displayName}`,
   });
+  await syncStoreSafely(
+    store,
+    (spreadsheetId) =>
+      writeAdminUsersTabToSheet(auth.token, spreadsheetId, store.adminUsers ?? [], store.auditLogs),
+    auth.token,
+  );
   saveStore(store);
   broadcastStateChanged();
   res.json({ users: toPublicAdminUsers(users) });
@@ -464,6 +504,12 @@ app.patch('/api/auth/users/:username/password', async (req, res) => {
     summary: `Memperbarui password akun (${targetUsername})`,
     details: 'Password diperbarui oleh admin',
   });
+  await syncStoreSafely(
+    store,
+    (spreadsheetId) =>
+      writeAdminUsersTabToSheet(auth.token, spreadsheetId, store.adminUsers ?? [], store.auditLogs),
+    auth.token,
+  );
   saveStore(store);
   res.json({ users: toPublicAdminUsers(users) });
 });
@@ -499,6 +545,12 @@ app.delete('/api/auth/users/:username', async (req, res) => {
     summary: `Menghapus akun pengurus (${targetUsername})`,
     details: 'Akses login dicabut',
   });
+  await syncStoreSafely(
+    store,
+    (spreadsheetId) =>
+      writeAdminUsersTabToSheet(auth.token, spreadsheetId, store.adminUsers ?? [], store.auditLogs),
+    auth.token,
+  );
   saveStore(store);
   broadcastStateChanged();
   res.json({ users: toPublicAdminUsers(store.adminUsers) });
@@ -582,6 +634,9 @@ app.post('/api/sheets/connect', async (req, res) => {
       store.transactions = sheetData.transactions;
       store.auditLogs = sheetData.auditLogs;
       store.settings = sheetData.settings;
+      if (sheetData.adminUsers.length > 0) {
+        store.adminUsers = sheetData.adminUsers;
+      }
     }
 
     const now = new Date().toISOString();
@@ -654,6 +709,9 @@ app.post('/api/sheets/sync', async (req, res) => {
     store.transactions = sheetData.transactions;
     store.auditLogs = sheetData.auditLogs;
     store.settings = sheetData.settings;
+    if (sheetData.adminUsers.length > 0) {
+      store.adminUsers = sheetData.adminUsers;
+    }
     store.spreadsheet.lastSyncedAt = new Date().toISOString();
 
     appendAuditLog(store, {
@@ -734,6 +792,9 @@ app.post('/api/apps-script/connect', async (req, res) => {
       store.transactions = pulled.transactions;
       store.auditLogs = pulled.auditLogs;
       store.settings = pulled.settings;
+      if (pulled.adminUsers.length > 0) {
+        store.adminUsers = pulled.adminUsers;
+      }
     }
 
     const now = new Date().toISOString();
@@ -801,6 +862,9 @@ app.post('/api/apps-script/pull', async (req, res) => {
     store.transactions = pulled.transactions;
     store.auditLogs = pulled.auditLogs;
     store.settings = pulled.settings;
+    if (pulled.adminUsers.length > 0) {
+      store.adminUsers = pulled.adminUsers;
+    }
 
     const now = new Date().toISOString();
     const nextAllowed = Array.from(

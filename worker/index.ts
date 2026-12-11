@@ -2,10 +2,12 @@ import {
   createDinayaSpreadsheet,
   ensureSpreadsheetTabs,
   extractSpreadsheetId,
+  hydrateAdminUsersFromAppsScript,
   isValidAppsScriptUrl,
   pullStoreFromAppsScript,
   pushStoreToAppsScript,
   readStoreFromSheet,
+  writeAdminUsersTabToSheet,
   writeAllStoreTabsToSheet,
   writeAuditTabToSheet,
   writeLedgerTabsToSheet,
@@ -304,6 +306,16 @@ async function syncStoreSafely(
   }
 }
 
+async function hydrateAdminUsersIfEmpty(store: PersistedStore): Promise<boolean> {
+  if ((store.adminUsers ?? []).length > 0) return false;
+  const appsScriptUrl = store.spreadsheet?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
+  if (!isValidAppsScriptUrl(appsScriptUrl)) return false;
+  const remoteUsers = await hydrateAdminUsersFromAppsScript(appsScriptUrl);
+  if (remoteUsers.length === 0) return false;
+  store.adminUsers = remoteUsers;
+  return true;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -361,6 +373,11 @@ export default {
 
     if (pathname === '/api/auth/status' && method === 'GET') {
       const envAdmin = getEnvAdminCredentials(env);
+      if (!envAdmin && (store.adminUsers ?? []).length === 0) {
+        if (await hydrateAdminUsersIfEmpty(store)) {
+          await saveKvStore(env, store);
+        }
+      }
       return jsonResponse({
         hasAdmins: (store.adminUsers ?? []).length > 0 || Boolean(envAdmin),
         hasEnvAdmin: Boolean(envAdmin),
@@ -369,6 +386,11 @@ export default {
 
     if (pathname === '/api/auth/setup' && method === 'POST') {
       const envAdmin = getEnvAdminCredentials(env);
+      if (!envAdmin && (store.adminUsers ?? []).length === 0) {
+        if (await hydrateAdminUsersIfEmpty(store)) {
+          await saveKvStore(env, store);
+        }
+      }
       if (envAdmin || (store.adminUsers ?? []).length > 0) {
         return jsonResponse(
           { error: 'Akun admin sudah terdaftar. Silakan login menggunakan username dan password.' },
@@ -415,6 +437,17 @@ export default {
         summary: `Membuat akun admin pertama (${username})`,
         details: `Nama tampilan: ${displayName}`,
       });
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeAdminUsersTabToSheet(
+            'dny.setup',
+            spreadsheetId,
+            store.adminUsers ?? [],
+            store.auditLogs,
+          ),
+        'dny.setup',
+      );
       await saveKvStore(env, store);
 
       const token = await signSessionToken(
@@ -458,6 +491,12 @@ export default {
           user: { username: envAdmin.username, displayName: envAdmin.username },
           state: toClientState(store, true, envAdmin.username),
         });
+      }
+
+      if ((store.adminUsers ?? []).length === 0) {
+        if (await hydrateAdminUsersIfEmpty(store)) {
+          await saveKvStore(env, store);
+        }
       }
 
       const found = (store.adminUsers ?? []).find((u) => u.username === username);
@@ -545,6 +584,17 @@ export default {
         summary: `Menambah akun pengurus (${username})`,
         details: `Nama: ${displayName}`,
       });
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeAdminUsersTabToSheet(
+            auth.token,
+            spreadsheetId,
+            store.adminUsers ?? [],
+            store.auditLogs,
+          ),
+        auth.token,
+      );
       await saveKvStore(env, store);
       return jsonResponse({ users: toPublicAdminUsers(users) });
     }
@@ -588,6 +638,17 @@ export default {
         summary: `Memperbarui password akun (${targetUsername})`,
         details: 'Password diperbarui oleh admin',
       });
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeAdminUsersTabToSheet(
+            auth.token,
+            spreadsheetId,
+            store.adminUsers ?? [],
+            store.auditLogs,
+          ),
+        auth.token,
+      );
       await saveKvStore(env, store);
       return jsonResponse({ users: toPublicAdminUsers(users) });
     }
@@ -620,6 +681,17 @@ export default {
         summary: `Menghapus akun pengurus (${targetUsername})`,
         details: 'Akses login dicabut',
       });
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeAdminUsersTabToSheet(
+            auth.token,
+            spreadsheetId,
+            store.adminUsers ?? [],
+            store.auditLogs,
+          ),
+        auth.token,
+      );
       await saveKvStore(env, store);
       return jsonResponse({ users: toPublicAdminUsers(store.adminUsers) });
     }
@@ -713,6 +785,9 @@ export default {
           store.transactions = sheetData.transactions;
           store.auditLogs = sheetData.auditLogs;
           store.settings = sheetData.settings;
+          if (sheetData.adminUsers.length > 0) {
+            store.adminUsers = sheetData.adminUsers;
+          }
         }
 
         const now = new Date().toISOString();
@@ -782,6 +857,9 @@ export default {
         store.transactions = sheetData.transactions;
         store.auditLogs = sheetData.auditLogs;
         store.settings = sheetData.settings;
+        if (sheetData.adminUsers.length > 0) {
+          store.adminUsers = sheetData.adminUsers;
+        }
         store.spreadsheet.lastSyncedAt = new Date().toISOString();
 
         appendAuditLog(store, {
@@ -869,6 +947,9 @@ export default {
           store.transactions = pulled.transactions;
           store.auditLogs = pulled.auditLogs;
           store.settings = pulled.settings;
+          if (pulled.adminUsers.length > 0) {
+            store.adminUsers = pulled.adminUsers;
+          }
         }
 
         const now = new Date().toISOString();
@@ -940,6 +1021,9 @@ export default {
         store.transactions = pulled.transactions;
         store.auditLogs = pulled.auditLogs;
         store.settings = pulled.settings;
+        if (pulled.adminUsers.length > 0) {
+          store.adminUsers = pulled.adminUsers;
+        }
 
         const now = new Date().toISOString();
         const nextAllowed = Array.from(

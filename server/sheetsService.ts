@@ -1,4 +1,5 @@
 import type {
+  AdminUserRecord,
   AuditAction,
   AuditEntity,
   AuditLogEntry,
@@ -19,6 +20,7 @@ export const TAB_NAMES = {
   KAS_KELUAR: 'Kas_Keluar',
   SETTINGS: 'Pengaturan',
   HISTORI: 'Histori_Perubahan',
+  ADMIN_USERS: 'Akun_Pengurus',
 } as const;
 
 const HEADERS = {
@@ -76,6 +78,7 @@ const HEADERS = {
   ],
   SETTINGS: ['Kunci', 'Nilai'],
   HISTORI: ['ID', 'Waktu', 'Admin', 'Entitas', 'Aksi', 'ID_Target', 'Ringkasan', 'Detail'],
+  ADMIN_USERS: ['Username', 'Nama_Tampilan', 'Hash_Password', 'Salt', 'Dibuat_Pada', 'Diperbarui_Pada'],
 } as const;
 
 export function extractSpreadsheetId(input: string): string | null {
@@ -147,6 +150,7 @@ export async function createDinayaSpreadsheet(
         { properties: { title: TAB_NAMES.KAS_KELUAR, gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: TAB_NAMES.SETTINGS, gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: TAB_NAMES.HISTORI, gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: TAB_NAMES.ADMIN_USERS, gridProperties: { frozenRowCount: 1 } } },
       ],
     }),
   });
@@ -321,6 +325,20 @@ function serializeAuditLogs(logs: AuditLogEntry[]): (string | number)[][] {
   ];
 }
 
+function serializeAdminUsers(users: AdminUserRecord[] = []): (string | number)[][] {
+  return [
+    [...HEADERS.ADMIN_USERS],
+    ...users.map((u) => [
+      u.username.trim().toLowerCase(),
+      u.displayName || u.username,
+      u.passwordHash,
+      u.salt,
+      u.createdAt,
+      u.updatedAt,
+    ]),
+  ];
+}
+
 async function clearAndWriteTab(
   accessToken: string,
   spreadsheetId: string,
@@ -357,6 +375,7 @@ export async function writeAllStoreTabsToSheet(
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.KAS_KELUAR, serializeKasKeluar(store.transactions)),
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.SETTINGS, serializeSettings(store.settings)),
     clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(store.auditLogs)),
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.ADMIN_USERS, serializeAdminUsers(store.adminUsers ?? [])),
   ]);
 }
 
@@ -423,6 +442,25 @@ export async function writeAuditTabToSheet(
   await clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs));
 }
 
+export async function writeAdminUsersTabToSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  adminUsers: AdminUserRecord[],
+  auditLogs?: AuditLogEntry[],
+): Promise<void> {
+  if (!spreadsheetId) return;
+  await ensureTabsOnce(accessToken, spreadsheetId);
+  const tasks: Promise<void>[] = [
+    clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.ADMIN_USERS, serializeAdminUsers(adminUsers)),
+  ];
+  if (auditLogs) {
+    tasks.push(
+      clearAndWriteTab(accessToken, spreadsheetId, TAB_NAMES.HISTORI, serializeAuditLogs(auditLogs)),
+    );
+  }
+  await Promise.all(tasks);
+}
+
 function parseMethod(raw: unknown): PaymentMethod {
   return String(raw ?? '').trim().toLowerCase() === 'tunai' ? 'Tunai' : 'Transfer';
 }
@@ -443,6 +481,7 @@ export async function readStoreFromSheet(
   duesPayments: DuesPayment[];
   transactions: CashTransaction[];
   auditLogs: AuditLogEntry[];
+  adminUsers: AdminUserRecord[];
   settings: CommunitySettings;
   hadExistingData: boolean;
 }> {
@@ -453,6 +492,7 @@ export async function readStoreFromSheet(
     encodeRange(TAB_NAMES.KAS_KELUAR, 'A1:I5000'),
     encodeRange(TAB_NAMES.SETTINGS, 'A1:B50'),
     encodeRange(TAB_NAMES.HISTORI, 'A1:H2000'),
+    encodeRange(TAB_NAMES.ADMIN_USERS, 'A1:F200'),
   ]
     .map((r) => `ranges=${r}`)
     .join('&');
@@ -468,6 +508,7 @@ export async function readStoreFromSheet(
   const keluarRows = vr[3]?.values ?? [];
   const settingRows = vr[4]?.values ?? [];
   const historiRows = vr[5]?.values ?? [];
+  const adminUserRows = vr[6]?.values ?? [];
 
   const residents: Resident[] = [];
   for (let i = 1; i < residentRows.length; i++) {
@@ -627,6 +668,23 @@ export async function readStoreFromSheet(
     });
   }
 
+  const adminUsers: AdminUserRecord[] = [];
+  for (let i = 1; i < adminUserRows.length; i++) {
+    const row = adminUserRows[i] ?? [];
+    const username = String(row[0] ?? '').trim().toLowerCase();
+    const passwordHash = String(row[2] ?? '').trim();
+    const salt = String(row[3] ?? '').trim();
+    if (!username || !passwordHash || !salt) continue;
+    adminUsers.push({
+      username,
+      displayName: String(row[1] ?? username).trim() || username,
+      passwordHash,
+      salt,
+      createdAt: String(row[4] ?? '').trim() || new Date().toISOString(),
+      updatedAt: String(row[5] ?? '').trim() || new Date().toISOString(),
+    });
+  }
+
   const hadExistingData = residents.length > 0 || duesPayments.length > 0 || transactions.length > 0;
 
   return {
@@ -634,6 +692,7 @@ export async function readStoreFromSheet(
     duesPayments,
     transactions,
     auditLogs: auditLogs.length > 0 ? auditLogs : fallbackStore.auditLogs,
+    adminUsers,
     settings,
     hadExistingData,
   };
@@ -664,21 +723,61 @@ interface AppsScriptResponse {
     duesPayments?: DuesPayment[];
     transactions?: CashTransaction[];
     auditLogs?: AuditLogEntry[];
+    adminUsers?: AdminUserRecord[];
     settings?: CommunitySettings;
     hadExistingData?: boolean;
   };
+}
+
+function normalizeAdminUsersList(raw: unknown): AdminUserRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AdminUserRecord[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<AdminUserRecord>;
+    const username = typeof rec.username === 'string' ? rec.username.trim().toLowerCase() : '';
+    const passwordHash = typeof rec.passwordHash === 'string' ? rec.passwordHash.trim() : '';
+    const salt = typeof rec.salt === 'string' ? rec.salt.trim() : '';
+    if (!username || !passwordHash || !salt || seen.has(username)) continue;
+    seen.add(username);
+    out.push({
+      username,
+      displayName:
+        typeof rec.displayName === 'string' && rec.displayName.trim()
+          ? rec.displayName.trim()
+          : username,
+      passwordHash,
+      salt,
+      createdAt:
+        typeof rec.createdAt === 'string' && rec.createdAt.trim()
+          ? rec.createdAt.trim()
+          : new Date().toISOString(),
+      updatedAt:
+        typeof rec.updatedAt === 'string' && rec.updatedAt.trim()
+          ? rec.updatedAt.trim()
+          : new Date().toISOString(),
+    });
+  }
+  return out;
 }
 
 async function callAppsScript(
   appsScriptUrl: string,
   action: string,
   payload?: unknown,
+  timeoutMs?: number,
 ): Promise<AppsScriptResponse> {
   if (!isValidAppsScriptUrl(appsScriptUrl)) {
     throw new Error(
       'URL Google Apps Script tidak valid. Harus berupa https://script.google.com/macros/s/.../exec',
     );
   }
+
+  const signal =
+    timeoutMs && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
 
   const res = await fetch(appsScriptUrl.trim(), {
     method: 'POST',
@@ -687,6 +786,7 @@ async function callAppsScript(
     },
     body: JSON.stringify({ action, payload }),
     redirect: 'follow',
+    signal,
   });
 
   const text = await res.text();
@@ -731,6 +831,7 @@ export async function pushStoreToAppsScript(
     transactions: store.transactions,
     settings: store.settings,
     auditLogs: store.auditLogs,
+    adminUsers: store.adminUsers ?? [],
   });
 
   return {
@@ -753,6 +854,7 @@ export async function pullStoreFromAppsScript(
   duesPayments: DuesPayment[];
   transactions: CashTransaction[];
   auditLogs: AuditLogEntry[];
+  adminUsers: AdminUserRecord[];
   settings: CommunitySettings;
   hadExistingData: boolean;
 }> {
@@ -768,6 +870,7 @@ export async function pullStoreFromAppsScript(
     Array.isArray(data.auditLogs) && data.auditLogs.length > 0
       ? data.auditLogs
       : fallbackStore.auditLogs;
+  const adminUsers = normalizeAdminUsersList(data.adminUsers);
   const settings = data.settings ?? fallbackStore.settings;
   const hadExistingData = Boolean(
     data.hadExistingData ||
@@ -785,8 +888,21 @@ export async function pullStoreFromAppsScript(
     duesPayments,
     transactions,
     auditLogs,
+    adminUsers,
     settings,
     hadExistingData,
   };
+}
+
+export async function hydrateAdminUsersFromAppsScript(
+  appsScriptUrl: string,
+): Promise<AdminUserRecord[]> {
+  if (!isValidAppsScriptUrl(appsScriptUrl)) return [];
+  try {
+    const result = await callAppsScript(appsScriptUrl, 'pull_full', undefined, 4000);
+    return normalizeAdminUsersList(result.data?.adminUsers);
+  } catch {
+    return [];
+  }
 }
 
