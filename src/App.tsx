@@ -103,6 +103,7 @@ const EMPTY_STATE: PublicAppState = {
     title: '',
     lastSyncedAt: '',
     linkedByEmail: '',
+    lastSyncError: '',
   },
   isPengurus: false,
   pengurusEmail: null,
@@ -716,6 +717,30 @@ export default function App() {
         showToast(isEn ? `Account "${username}" removed.` : `Akun "${username}" dihapus.`);
       },
     });
+  };
+
+  const handlePushToSheet = async () => {
+    const res = await apiMutate<{ state: PublicAppState }>('/api/apps-script/push', 'POST', {});
+    setAppState(res.state);
+    showToast(
+      isEn
+        ? 'All data (including resident directory) sent to Google Sheets.'
+        : 'Seluruh data (termasuk data warga) berhasil dikirim ke Google Sheets.',
+    );
+  };
+
+  const handlePullFromSheet = async () => {
+    const res = await apiMutate<{ state: PublicAppState }>('/api/apps-script/pull', 'POST', {});
+    setAppState(res.state);
+    const token = getCachedAccessToken() ?? accessToken;
+    if (token) {
+      await fetchPengurusMeta(token);
+    }
+    showToast(
+      isEn
+        ? 'Latest data pulled from Google Sheets.'
+        : 'Data terbaru berhasil ditarik dari Google Sheets.',
+    );
   };
 
   const handleSaveCategories = (nextMasuk: string[], nextKeluar: string[]) => {
@@ -2874,6 +2899,8 @@ export default function App() {
             onChangeAdminPassword={handleChangeAdminPassword}
             onDeleteAdminUser={handleDeleteAdminUser}
             onOpenCategoryManager={(type) => setCatManager({ open: true, type })}
+            onPushToSheet={handlePushToSheet}
+            onPullFromSheet={handlePullFromSheet}
             onAdminLogout={handleAdminLogout}
           />
         )}

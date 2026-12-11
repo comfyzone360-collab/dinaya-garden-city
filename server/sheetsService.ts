@@ -725,6 +725,7 @@ interface AppsScriptResponse {
     auditLogs?: AuditLogEntry[];
     adminUsers?: AdminUserRecord[];
     settings?: CommunitySettings;
+    sheetResidentsCount?: number;
     hadExistingData?: boolean;
   };
 }
@@ -819,20 +820,26 @@ async function callAppsScript(
 export async function pushStoreToAppsScript(
   appsScriptUrl: string,
   store: PersistedStore,
+  timeoutMs?: number,
 ): Promise<{
   spreadsheetId: string;
   spreadsheetUrl: string;
   title: string;
   syncedAt: string;
 }> {
-  const result = await callAppsScript(appsScriptUrl, 'sync_all', {
-    residents: store.residents,
-    duesPayments: store.duesPayments,
-    transactions: store.transactions,
-    settings: store.settings,
-    auditLogs: store.auditLogs,
-    adminUsers: store.adminUsers ?? [],
-  });
+  const result = await callAppsScript(
+    appsScriptUrl,
+    'sync_all',
+    {
+      residents: store.residents,
+      duesPayments: store.duesPayments,
+      transactions: store.transactions,
+      settings: store.settings,
+      auditLogs: store.auditLogs,
+      adminUsers: store.adminUsers ?? [],
+    },
+    timeoutMs,
+  );
 
   return {
     spreadsheetId: result.spreadsheetId || store.spreadsheet?.spreadsheetId || '',
@@ -845,6 +852,7 @@ export async function pushStoreToAppsScript(
 export async function pullStoreFromAppsScript(
   appsScriptUrl: string,
   fallbackStore: PersistedStore,
+  timeoutMs?: number,
 ): Promise<{
   spreadsheetId: string;
   spreadsheetUrl: string;
@@ -856,10 +864,17 @@ export async function pullStoreFromAppsScript(
   auditLogs: AuditLogEntry[];
   adminUsers: AdminUserRecord[];
   settings: CommunitySettings;
+  sheetResidentsCount: number;
   hadExistingData: boolean;
 }> {
-  const result = await callAppsScript(appsScriptUrl, 'pull_full');
+  const result = await callAppsScript(appsScriptUrl, 'pull_full', undefined, timeoutMs);
   const data = result.data ?? {};
+  const sheetResidentsCount =
+    typeof data.sheetResidentsCount === 'number'
+      ? data.sheetResidentsCount
+      : Array.isArray(data.residents)
+        ? data.residents.length
+        : 0;
   const residents =
     Array.isArray(data.residents) && data.residents.length > 0
       ? data.residents
@@ -874,7 +889,7 @@ export async function pullStoreFromAppsScript(
   const settings = data.settings ?? fallbackStore.settings;
   const hadExistingData = Boolean(
     data.hadExistingData ||
-      (Array.isArray(data.residents) && data.residents.length > 0) ||
+      sheetResidentsCount > 0 ||
       duesPayments.length > 0 ||
       transactions.length > 0,
   );
@@ -890,6 +905,7 @@ export async function pullStoreFromAppsScript(
     auditLogs,
     adminUsers,
     settings,
+    sheetResidentsCount,
     hadExistingData,
   };
 }
@@ -903,6 +919,66 @@ export async function hydrateAdminUsersFromAppsScript(
     return normalizeAdminUsersList(result.data?.adminUsers);
   } catch {
     return [];
+  }
+}
+
+export async function syncStateWithAppsScriptIfDue(
+  store: PersistedStore,
+  defaultAppsScriptUrl: string,
+  force = false,
+): Promise<boolean> {
+  const appsScriptUrl = store.spreadsheet?.appsScriptUrl || defaultAppsScriptUrl;
+  if (!isValidAppsScriptUrl(appsScriptUrl) || !store.spreadsheet) return false;
+
+  const nowMs = Date.now();
+  const lastPullMs = store.spreadsheet.lastSheetPullAt
+    ? Date.parse(store.spreadsheet.lastSheetPullAt)
+    : 0;
+  if (!force && Number.isFinite(lastPullMs) && nowMs - lastPullMs < 15_000) {
+    return false;
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  store.spreadsheet.lastSheetPullAt = nowIso;
+
+  try {
+    if (!force && store.spreadsheet.hasPendingSync) {
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 6500);
+      store.spreadsheet.lastSyncedAt = pushed.syncedAt;
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
+      return true;
+    }
+
+    const pulled = await pullStoreFromAppsScript(appsScriptUrl, store, 4500);
+
+    // If Data_Warga tab in Google Sheets is still empty while we have residents, seed all tabs to Google Sheets
+    if (pulled.sheetResidentsCount === 0 && store.residents.length > 0) {
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 7500);
+      store.spreadsheet.lastSyncedAt = pushed.syncedAt;
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
+      return true;
+    }
+
+    if (pulled.hadExistingData) {
+      store.residents = pulled.residents;
+      store.duesPayments = pulled.duesPayments;
+      store.transactions = pulled.transactions;
+      store.auditLogs = pulled.auditLogs;
+      store.settings = pulled.settings;
+    }
+    if (pulled.adminUsers.length > 0) {
+      store.adminUsers = pulled.adminUsers;
+    }
+    store.spreadsheet.lastSyncedAt = pulled.syncedAt;
+    store.spreadsheet.lastSyncError = '';
+    store.spreadsheet.hasPendingSync = false;
+    return true;
+  } catch (err) {
+    store.spreadsheet.lastSyncError =
+      err instanceof Error ? err.message : 'Gagal terhubung ke Google Apps Script.';
+    return true;
   }
 }
 

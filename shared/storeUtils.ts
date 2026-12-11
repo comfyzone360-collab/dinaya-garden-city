@@ -174,6 +174,7 @@ export function toClientState(
       title: '',
       lastSyncedAt: store.spreadsheet?.lastSyncedAt ?? '',
       linkedByEmail: '',
+      lastSyncError: isPengurus ? (store.spreadsheet?.lastSyncError ?? '') : '',
     },
     isPengurus,
     pengurusEmail,

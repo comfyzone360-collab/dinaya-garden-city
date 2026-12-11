@@ -7,6 +7,7 @@ import {
   pullStoreFromAppsScript,
   pushStoreToAppsScript,
   readStoreFromSheet,
+  syncStateWithAppsScriptIfDue,
   writeAdminUsersTabToSheet,
   writeAllStoreTabsToSheet,
   writeAuditTabToSheet,
@@ -289,6 +290,8 @@ async function syncStoreSafely(
     if (token && !token.startsWith('dny.') && store.spreadsheet.spreadsheetId) {
       await directWriter(store.spreadsheet.spreadsheetId);
       store.spreadsheet.lastSyncedAt = new Date().toISOString();
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
       return;
     }
   } catch (err) {
@@ -298,10 +301,15 @@ async function syncStoreSafely(
   const appsScriptUrl = store.spreadsheet.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
   if (isValidAppsScriptUrl(appsScriptUrl)) {
     try {
-      const pushed = await pushStoreToAppsScript(appsScriptUrl, store);
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 8000);
       store.spreadsheet.lastSyncedAt = pushed.syncedAt;
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
     } catch (err) {
-      console.warn('[sheets-sync] Apps Script fallback skipped:', err instanceof Error ? err.message : err);
+      const msg = err instanceof Error ? err.message : String(err);
+      store.spreadsheet.lastSyncError = msg;
+      store.spreadsheet.hasPendingSync = true;
+      console.warn('[sheets-sync] Apps Script fallback skipped:', msg);
     }
   }
 }
@@ -365,6 +373,10 @@ export default {
     }
 
     if (pathname === '/api/state' && method === 'GET') {
+      const forceSync = url.searchParams.get('refresh') === '1';
+      if (await syncStateWithAppsScriptIfDue(store, DEFAULT_APPS_SCRIPT_URL, forceSync)) {
+        await saveKvStore(env, store);
+      }
       const auth = await verifySessionBearerToken(request, store, env);
       const isPengurus = Boolean(auth);
       const pengurusEmail = auth?.user.email ?? null;
@@ -1041,6 +1053,9 @@ export default {
           allowedEmails: nextAllowed,
           lastSyncedAt: now,
           appsScriptUrl: rawUrl,
+          lastSheetPullAt: now,
+          lastSyncError: '',
+          hasPendingSync: false,
         };
 
         appendAuditLog(store, {
@@ -1106,6 +1121,9 @@ export default {
           allowedEmails: nextAllowed,
           lastSyncedAt: pushed.syncedAt,
           appsScriptUrl: rawUrl,
+          lastSheetPullAt: pushed.syncedAt,
+          lastSyncError: '',
+          hasPendingSync: false,
         };
 
         await saveKvStore(env, store);

@@ -14,6 +14,7 @@ import {
   pullStoreFromAppsScript,
   pushStoreToAppsScript,
   readStoreFromSheet,
+  syncStateWithAppsScriptIfDue,
   writeAdminUsersTabToSheet,
   writeAllStoreTabsToSheet,
   writeAuditTabToSheet,
@@ -198,6 +199,8 @@ async function syncStoreSafely(
     if (token && !token.startsWith('dny.') && store.spreadsheet.spreadsheetId) {
       await directWriter(store.spreadsheet.spreadsheetId);
       store.spreadsheet.lastSyncedAt = new Date().toISOString();
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
       return;
     }
   } catch (err) {
@@ -207,10 +210,15 @@ async function syncStoreSafely(
   const appsScriptUrl = store.spreadsheet.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
   if (isValidAppsScriptUrl(appsScriptUrl)) {
     try {
-      const pushed = await pushStoreToAppsScript(appsScriptUrl, store);
+      const pushed = await pushStoreToAppsScript(appsScriptUrl, store, 8000);
       store.spreadsheet.lastSyncedAt = pushed.syncedAt;
+      store.spreadsheet.lastSyncError = '';
+      store.spreadsheet.hasPendingSync = false;
     } catch (err) {
-      console.warn('[sheets-sync] Apps Script fallback skipped:', err instanceof Error ? err.message : err);
+      const msg = err instanceof Error ? err.message : String(err);
+      store.spreadsheet.lastSyncError = msg;
+      store.spreadsheet.hasPendingSync = true;
+      console.warn('[sheets-sync] Apps Script fallback skipped:', msg);
     }
   }
 }
@@ -241,6 +249,10 @@ app.get('/api/stream', (req, res) => {
 // Public / Authenticated state endpoint (PII redacted unless verified pengurus)
 app.get('/api/state', async (req, res) => {
   const store = getStore();
+  const forceSync = req.query.refresh === '1';
+  if (await syncStateWithAppsScriptIfDue(store, DEFAULT_APPS_SCRIPT_URL, forceSync)) {
+    saveStore(store);
+  }
   const auth = await verifySessionBearerToken(req, store);
   const isPengurus = Boolean(auth);
   const pengurusEmail = auth?.user.email ?? null;
@@ -881,6 +893,9 @@ app.post('/api/apps-script/pull', async (req, res) => {
       allowedEmails: nextAllowed,
       lastSyncedAt: now,
       appsScriptUrl: rawUrl,
+      lastSheetPullAt: now,
+      lastSyncError: '',
+      hasPendingSync: false,
     };
 
     appendAuditLog(store, {
@@ -942,6 +957,9 @@ app.post('/api/apps-script/push', async (req, res) => {
       allowedEmails: nextAllowed,
       lastSyncedAt: pushed.syncedAt,
       appsScriptUrl: rawUrl,
+      lastSheetPullAt: pushed.syncedAt,
+      lastSyncError: '',
+      hasPendingSync: false,
     };
 
     saveStore(store);
@@ -1261,8 +1279,11 @@ app.post('/api/residents', async (req, res) => {
     details: `Status: ${newResident.statusRumah}${newResident.namaPengontrak ? ` · Pengontrak: ${newResident.namaPengontrak}` : ''}`,
   });
 
-  await syncStoreSafely(store, (spreadsheetId) =>
-    writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+  await syncStoreSafely(
+    store,
+    (spreadsheetId) =>
+      writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+    auth.token,
   );
 
   saveStore(store);

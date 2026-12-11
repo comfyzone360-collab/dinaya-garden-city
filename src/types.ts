@@ -65,6 +65,9 @@ export interface SpreadsheetConfig {
   allowedEmails: string[];
   lastSyncedAt: string;
   appsScriptUrl?: string;
+  lastSheetPullAt?: string;
+  lastSyncError?: string;
+  hasPendingSync?: boolean;
 }
 
 export interface AdminUserRecord {
@@ -117,6 +120,7 @@ export interface PublicAppState {
     lastSyncedAt: string;
     linkedByEmail: string;
     appsScriptUrl?: string;
+    lastSyncError?: string;
   };
   isPengurus: boolean;
   pengurusEmail: string | null;

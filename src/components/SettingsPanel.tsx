@@ -1,6 +1,19 @@
-import { KeyRound, LogOut, Settings2, ShieldCheck, Tags, Trash2, UserPlus, Users } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  Tags,
+  Trash2,
+  UploadCloud,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AppLang } from '../lib/format.ts';
+import { formatTimestampId, type AppLang } from '../lib/format.ts';
 import type {
   CommunitySettings,
   PublicAdminUser,
@@ -20,6 +33,8 @@ interface SettingsPanelProps {
   onChangeAdminPassword: (username: string, password: string) => Promise<void>;
   onDeleteAdminUser: (username: string) => Promise<void>;
   onOpenCategoryManager: (type: TransactionType) => void;
+  onPushToSheet: () => Promise<void>;
+  onPullFromSheet: () => Promise<void>;
   onAdminLogout: () => Promise<void>;
 }
 
@@ -35,6 +50,8 @@ export function SettingsPanel({
   onChangeAdminPassword,
   onDeleteAdminUser,
   onOpenCategoryManager,
+  onPushToSheet,
+  onPullFromSheet,
   onAdminLogout,
 }: SettingsPanelProps) {
   const isEn = lang === 'en';
@@ -51,6 +68,8 @@ export function SettingsPanel({
   const [editingPasswordUser, setEditingPasswordUser] = useState<string | null>(null);
   const [replacementPassword, setReplacementPassword] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState<'push' | 'pull' | null>(null);
+  const [syncLocalError, setSyncLocalError] = useState('');
 
   useEffect(() => {
     setDuesAmount(String(state.settings.monthlyDuesAmount));
@@ -134,6 +153,30 @@ export function SettingsPanel({
       setPasswordBusy(false);
     }
   };
+
+  const handleManualSync = async (mode: 'push' | 'pull') => {
+    setSyncLocalError('');
+    setSyncBusy(mode);
+    try {
+      if (mode === 'push') {
+        await onPushToSheet();
+      } else {
+        await onPullFromSheet();
+      }
+    } catch (err) {
+      setSyncLocalError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to sync with Google Sheets.'
+            : 'Gagal sinkronisasi dengan Google Sheets.',
+      );
+    } finally {
+      setSyncBusy(null);
+    }
+  };
+
+  const activeSyncError = syncLocalError || state.spreadsheet.lastSyncError || '';
 
   return (
     <div className="space-y-5">
@@ -461,6 +504,87 @@ export function SettingsPanel({
           </div>
         </section>
       </div>
+
+      {/* Google Sheets Database Sync Card (No URL/ID shown) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xs space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
+              <RefreshCw className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                {isEn ? 'Google Sheets Database Sync' : 'Sinkronisasi Database Google Sheets'}
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {isEn
+                  ? 'All residents, dues, cash ledger, settings, and admin accounts sync automatically to Google Sheets.'
+                  : 'Seluruh data warga, iuran, kas masuk/keluar, pengaturan, dan akun pengurus tersinkron otomatis ke Google Sheets.'}
+              </p>
+            </div>
+          </div>
+
+          {!activeSyncError && state.spreadsheet.lastSyncedAt && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-800">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {isEn ? 'Last synced' : 'Sinkron terakhir'}:{' '}
+                {formatTimestampId(state.spreadsheet.lastSyncedAt, lang)}
+              </span>
+            </span>
+          )}
+        </div>
+
+        {activeSyncError && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div className="space-y-1">
+              <div className="font-semibold">
+                {isEn ? 'Google Sheets sync requires action' : 'Sinkronisasi Google Sheets tertunda'}
+              </div>
+              <div className="text-amber-800">{activeSyncError}</div>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={syncBusy !== null}
+            onClick={() => void handleManualSync('push')}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            <UploadCloud className="h-4 w-4" />
+            <span>
+              {syncBusy === 'push'
+                ? isEn
+                  ? 'Sending to Sheets...'
+                  : 'Mengirim ke Sheets...'
+                : isEn
+                  ? `Push All Data (${state.residents.length} Units)`
+                  : `Kirim Semua Data ke Sheets (${state.residents.length} Warga)`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={syncBusy !== null}
+            onClick={() => void handleManualSync('pull')}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${syncBusy === 'pull' ? 'animate-spin' : ''}`} />
+            <span>
+              {syncBusy === 'pull'
+                ? isEn
+                  ? 'Pulling from Sheets...'
+                  : 'Menarik dari Sheets...'
+                : isEn
+                  ? 'Pull Latest from Sheets'
+                  : 'Tarik Data Terbaru dari Sheets'}
+            </span>
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

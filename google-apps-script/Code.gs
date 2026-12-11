@@ -35,6 +35,7 @@ var DINAYA_TABS = {
   KAS_KELUAR: 'Kas_Keluar',
   SETTINGS: 'Pengaturan',
   HISTORI: 'Histori_Perubahan',
+  ADMIN_USERS: 'Akun_Pengurus',
   SUMMARY: 'Ringkasan_Kas',
 };
 
@@ -102,6 +103,14 @@ var DINAYA_HEADERS = {
     'Ringkasan',
     'Detail',
   ],
+  Akun_Pengurus: [
+    'Username',
+    'Nama_Tampilan',
+    'Hash_Password',
+    'Salt',
+    'Dibuat_Pada',
+    'Diperbarui_Pada',
+  ],
 };
 
 var DEFAULT_SETTINGS = [
@@ -167,11 +176,12 @@ function doGet(e) {
 /**
  * Handler POST untuk sinkronisasi dari aplikasi web Dinaya Garden City.
  * Mendukung action:
- * - pull_full       : ambil seluruh data termasuk No_HP (dipanggil server aplikasi untuk pengurus)
- * - sync_all        : tulis semua 6 tab + perbarui Ringkasan_Kas
+ * - pull_full       : ambil seluruh data termasuk No_HP & Akun_Pengurus (dipanggil server aplikasi)
+ * - sync_all        : tulis semua tab (termasuk Akun_Pengurus) + perbarui Ringkasan_Kas
  * - sync_ledger     : tulis Iuran_Bulanan, Kas_Masuk, Kas_Keluar, Histori_Perubahan + perbarui Ringkasan_Kas
  * - sync_residents  : tulis Data_Warga, Histori_Perubahan + perbarui Ringkasan_Kas
  * - sync_settings   : tulis Pengaturan, Histori_Perubahan + perbarui Ringkasan_Kas
+ * - sync_users      : tulis Akun_Pengurus & Histori_Perubahan
  * - refresh_summary : perbarui tab Ringkasan_Kas saja
  */
 function doPost(e) {
@@ -199,7 +209,7 @@ function doPost(e) {
     }
 
     if (action === 'sync_all') {
-      if (Array.isArray(payload.residents)) {
+      if (Array.isArray(payload.residents) && payload.residents.length > 0) {
         writeResidentsTab_(ss, payload.residents);
       }
       if (Array.isArray(payload.duesPayments)) {
@@ -214,6 +224,9 @@ function doPost(e) {
       }
       if (Array.isArray(payload.auditLogs)) {
         writeHistoriTab_(ss, payload.auditLogs);
+      }
+      if (Array.isArray(payload.adminUsers)) {
+        writeAdminUsersTab_(ss, payload.adminUsers);
       }
       refreshSummaryTab();
       return jsonOutput_({
@@ -268,6 +281,20 @@ function doPost(e) {
         writeHistoriTab_(ss, payload.auditLogs);
       }
       refreshSummaryTab();
+      return jsonOutput_({
+        ok: true,
+        action: action,
+        syncedAt: new Date().toISOString(),
+      });
+    }
+
+    if (action === 'sync_users') {
+      if (Array.isArray(payload.adminUsers)) {
+        writeAdminUsersTab_(ss, payload.adminUsers);
+      }
+      if (Array.isArray(payload.auditLogs)) {
+        writeHistoriTab_(ss, payload.auditLogs);
+      }
       return jsonOutput_({
         ok: true,
         action: action,
@@ -343,6 +370,7 @@ function ensureCoreTabsExist_(ss, applyFormatting) {
     DINAYA_TABS.KAS_KELUAR,
     DINAYA_TABS.SETTINGS,
     DINAYA_TABS.HISTORI,
+    DINAYA_TABS.ADMIN_USERS,
   ];
 
   for (var i = 0; i < requiredTabs.length; i++) {
@@ -382,6 +410,8 @@ function ensureCoreTabsExist_(ss, applyFormatting) {
         sheet.getRange('F:F').setNumberFormat('@');
         sheet.getRange('H:H').setNumberFormat('@');
         sheet.getRange('M:M').setNumberFormat('@');
+      } else if (name === DINAYA_TABS.ADMIN_USERS) {
+        sheet.getRange('A:F').setNumberFormat('@');
       }
 
       if (applyFormatting) {
@@ -730,12 +760,14 @@ function readFullStoreSnapshot_(ss, includeSensitive) {
   var duesPayments = readDues_(ss);
   var transactions = readKasMasuk_(ss).concat(readKasKeluar_(ss));
   var auditLogs = includeSensitive ? readHistori_(ss) : [];
+  var adminUsers = includeSensitive ? readAdminUsers_(ss) : [];
 
   return {
     residents: residents,
     duesPayments: duesPayments,
     transactions: transactions,
     auditLogs: auditLogs,
+    adminUsers: adminUsers,
     settings: {
       communityName: settingsMap.communityName || 'Dinaya Garden City',
       monthlyDuesAmount: parseAmount_(settingsMap.monthlyDuesAmount) || 150000,
@@ -751,6 +783,7 @@ function readFullStoreSnapshot_(ss, includeSensitive) {
       ),
       updatedAt: settingsMap.updatedAt || new Date().toISOString(),
     },
+    sheetResidentsCount: residents.length,
     hadExistingData: residents.length > 0 || duesPayments.length > 0 || transactions.length > 0,
   };
 }
@@ -761,6 +794,17 @@ function replaceSheetRows_(ss, tabName, headers, rows) {
     sheet = ss.insertSheet(tabName);
   }
   sheet.clearContents();
+  if (tabName === DINAYA_TABS.RESIDENTS) {
+    sheet.getRange('F:F').setNumberFormat('@');
+    sheet.getRange('H:H').setNumberFormat('@');
+    sheet.getRange('M:M').setNumberFormat('@');
+  } else if (tabName === DINAYA_TABS.ADMIN_USERS) {
+    sheet.getRange('A:F').setNumberFormat('@');
+  } else if (tabName === DINAYA_TABS.DUES) {
+    sheet.getRange('C:C').setNumberFormat('@');
+  } else if (tabName === DINAYA_TABS.KAS_MASUK) {
+    sheet.getRange('I:I').setNumberFormat('@');
+  }
   var allValues = [headers].concat(rows);
   sheet.getRange(1, 1, allValues.length, headers.length).setValues(allValues);
 }
@@ -886,6 +930,24 @@ function writeHistoriTab_(ss, auditLogs) {
     ];
   });
   replaceSheetRows_(ss, DINAYA_TABS.HISTORI, DINAYA_HEADERS.Histori_Perubahan, rows);
+}
+
+function writeAdminUsersTab_(ss, adminUsers) {
+  var rows = adminUsers.map(function (u) {
+    return [
+      String(u.username || '').trim().toLowerCase(),
+      String(u.displayName || u.username || '').trim(),
+      String(u.passwordHash || '').trim(),
+      String(u.salt || '').trim(),
+      String(u.createdAt || '').trim(),
+      String(u.updatedAt || '').trim(),
+    ];
+  });
+  replaceSheetRows_(ss, DINAYA_TABS.ADMIN_USERS, DINAYA_HEADERS.Akun_Pengurus, rows);
+  var sheet = ss.getSheetByName(DINAYA_TABS.ADMIN_USERS);
+  if (sheet) {
+    sheet.getRange('A:F').setNumberFormat('@');
+  }
 }
 
 /* ==================== HELPER INTERNAL ==================== */
@@ -1040,6 +1102,29 @@ function readHistori_(ss) {
       targetId: String(r[5] || '').trim(),
       summary: summary,
       details: String(r[7] || '').trim(),
+    });
+  }
+  return list;
+}
+
+function readAdminUsers_(ss) {
+  var sheet = ss.getSheetByName(DINAYA_TABS.ADMIN_USERS);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues();
+  var list = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var username = String(r[0] || '').trim().toLowerCase();
+    var passwordHash = String(r[2] || '').trim();
+    var salt = String(r[3] || '').trim();
+    if (!username || !passwordHash || !salt) continue;
+    list.push({
+      username: username,
+      displayName: String(r[1] || username).trim() || username,
+      passwordHash: passwordHash,
+      salt: salt,
+      createdAt: String(r[4] || '').trim() || new Date().toISOString(),
+      updatedAt: String(r[5] || '').trim() || new Date().toISOString(),
     });
   }
   return list;
