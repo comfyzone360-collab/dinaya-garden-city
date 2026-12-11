@@ -67,6 +67,21 @@ export interface SpreadsheetConfig {
   appsScriptUrl?: string;
 }
 
+export interface AdminUserRecord {
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  salt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicAdminUser {
+  username: string;
+  displayName: string;
+  createdAt: string;
+}
+
 export type AuditEntity =
   | 'iuran'
   | 'kas_masuk'

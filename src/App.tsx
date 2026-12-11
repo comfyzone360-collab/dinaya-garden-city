@@ -53,10 +53,11 @@ import {
 import {
   clearCachedAccessToken,
   getCachedAccessToken,
-  googleSignIn,
-  googleSignOut,
-  initGoogleAuth,
-} from './lib/googleAuth.ts';
+  loginWithCredentials,
+  logoutAdminSession,
+  setupFirstAdmin,
+  type AdminSessionUser,
+} from './lib/adminAuth.ts';
 import {
   getAuditActionLabel,
   getAuditEntityLabel,
@@ -72,6 +73,7 @@ import {
   type CommunitySettings,
   type DuesPayment,
   type PaymentMethod,
+  type PublicAdminUser,
   type PublicAppState,
   type Resident,
   type TransactionType,
@@ -131,9 +133,10 @@ export default function App() {
   const blockScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Auth state (in-memory token only)
-  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const [adminUser, setAdminUser] = useState<AdminSessionUser | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [allowedEmails, setAllowedEmails] = useState<string[]>([]);
+  const [adminUsers, setAdminUsers] = useState<PublicAdminUser[]>([]);
+  const [hasEnvAdmin, setHasEnvAdmin] = useState(false);
 
   // Modals
   const [loginModalOpen, setLoginModalOpen] = useState(false);
@@ -214,8 +217,12 @@ export default function App() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = (await res.json()) as { allowedEmails?: string[] };
-        setAllowedEmails(data.allowedEmails ?? []);
+        const data = (await res.json()) as {
+          adminUsers?: PublicAdminUser[];
+          hasEnvAdmin?: boolean;
+        };
+        setAdminUsers(data.adminUsers ?? []);
+        setHasEnvAdmin(Boolean(data.hasEnvAdmin));
       }
     } catch {
       // ignore meta error
@@ -223,19 +230,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = initGoogleAuth((user, token) => {
-      setGoogleEmail(user?.email ?? null);
-      setAccessToken(token);
-      void fetchState(token);
-      if (token) {
-        void fetchPengurusMeta(token);
-      } else {
-        setAllowedEmails([]);
-      }
-    });
     void fetchState(null);
-    return unsubscribe;
-  }, [fetchState, fetchPengurusMeta]);
+  }, [fetchState]);
 
   useEffect(() => {
     if (!appState.isPengurus && activeTab !== 'ringkasan') {
@@ -266,8 +262,8 @@ export default function App() {
       if (!token) {
         throw new Error(
           isEn
-            ? 'Please sign in with an authorized admin Google account first.'
-            : 'Silakan masuk dengan akun Google Pengurus terlebih dahulu.',
+            ? 'Please sign in as an admin first.'
+            : 'Silakan masuk menggunakan akun admin terlebih dahulu.',
         );
       }
       const res = await fetch(url, {
@@ -296,22 +292,44 @@ export default function App() {
     [accessToken, isEn],
   );
 
-  const handleGoogleLogin = async () => {
-    const { user, accessToken: newToken } = await googleSignIn(lang);
-    setGoogleEmail(user.email ?? null);
-    setAccessToken(newToken);
-    await fetchState(newToken);
-    await fetchPengurusMeta(newToken);
+  const handleCredentialLogin = async (username: string, password: string) => {
+    const result = await loginWithCredentials({ username, password });
+    setAdminUser(result.user);
+    setAccessToken(result.token);
+    setAppState(result.state);
+    await fetchPengurusMeta(result.token);
     setLoginModalOpen(false);
     setActiveTab('ringkasan');
-    showToast(isEn ? `Signed in as ${user.email}` : `Masuk sebagai ${user.email}`);
+    showToast(
+      isEn ? `Signed in as ${result.user.username}` : `Masuk sebagai ${result.user.username}`,
+    );
   };
 
-  const handleGoogleLogout = async () => {
-    await googleSignOut();
-    setGoogleEmail(null);
+  const handleFirstAdminSetup = async (
+    username: string,
+    displayName: string,
+    password: string,
+  ) => {
+    const result = await setupFirstAdmin({ username, displayName, password });
+    setAdminUser(result.user);
+    setAccessToken(result.token);
+    setAppState(result.state);
+    setAdminUsers(result.adminUsers ?? []);
+    setLoginModalOpen(false);
+    setActiveTab('ringkasan');
+    showToast(
+      isEn
+        ? `Admin account ${result.user.username} created and signed in`
+        : `Akun admin ${result.user.username} berhasil dibuat`,
+    );
+  };
+
+  const handleAdminLogout = async () => {
+    logoutAdminSession();
+    setAdminUser(null);
     setAccessToken(null);
-    setAllowedEmails([]);
+    setAdminUsers([]);
+    setHasEnvAdmin(false);
     setLoginModalOpen(false);
     setActiveTab('ringkasan');
     await fetchState(null);
@@ -629,15 +647,12 @@ export default function App() {
     });
   };
 
-  const handleSaveSettings = (
-    nextSettings: Partial<CommunitySettings>,
-    nextAllowedEmails: string[],
-  ) => {
+  const handleSaveSettings = (nextSettings: Partial<CommunitySettings>) => {
     openConfirm({
       title: isEn ? 'Save Application Settings?' : 'Simpan Pengaturan Aplikasi?',
       description: isEn
-        ? 'Monthly dues amount, payment bank info, and authorized admin emails will be updated.'
-        : 'Nominal iuran bulanan, informasi rekening, dan daftar email pengurus akan diperbarui.',
+        ? 'Monthly dues amount, treasurer name, and payment bank info will be updated.'
+        : 'Nominal iuran bulanan, nama bendahara, dan informasi rekening akan diperbarui.',
       details: [
         `${isEn ? 'Monthly Dues' : 'Iuran Bulanan'}: ${formatRupiah(
           nextSettings.monthlyDuesAmount ?? appState.settings.monthlyDuesAmount,
@@ -646,14 +661,59 @@ export default function App() {
       ],
       confirmLabel: isEn ? 'Save Settings' : 'Simpan Pengaturan',
       onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState; allowedEmails: string[] }>(
+        const res = await apiMutate<{ state: PublicAppState }>(
           '/api/settings',
           'PATCH',
-          { ...nextSettings, allowedEmails: nextAllowedEmails },
+          nextSettings,
         );
         setAppState(res.state);
-        setAllowedEmails(res.allowedEmails);
         showToast(isEn ? 'Settings saved successfully.' : 'Pengaturan berhasil disimpan.');
+      },
+    });
+  };
+
+  const handleCreateAdminUser = async (
+    username: string,
+    displayName: string,
+    password: string,
+  ) => {
+    const res = await apiMutate<{ users: PublicAdminUser[] }>('/api/auth/users', 'POST', {
+      username,
+      displayName,
+      password,
+    });
+    setAdminUsers(res.users);
+    showToast(isEn ? `Admin account "${username}" added.` : `Akun "${username}" berhasil ditambahkan.`);
+  };
+
+  const handleChangeAdminPassword = async (username: string, password: string) => {
+    const res = await apiMutate<{ users: PublicAdminUser[] }>(
+      `/api/auth/users/${encodeURIComponent(username)}/password`,
+      'PATCH',
+      { password },
+    );
+    setAdminUsers(res.users);
+    showToast(
+      isEn ? `Password updated for "${username}".` : `Password untuk "${username}" diperbarui.`,
+    );
+  };
+
+  const handleDeleteAdminUser = async (username: string) => {
+    openConfirm({
+      title: isEn ? `Remove Admin "${username}"?` : `Hapus Akun "${username}"?`,
+      description: isEn
+        ? 'This account will no longer be able to sign in as admin.'
+        : 'Akun ini tidak lagi dapat digunakan untuk login sebagai pengurus.',
+      details: [`Username: ${username}`],
+      tone: 'danger',
+      confirmLabel: isEn ? 'Remove Account' : 'Hapus Akun',
+      onConfirm: async () => {
+        const res = await apiMutate<{ users: PublicAdminUser[] }>(
+          `/api/auth/users/${encodeURIComponent(username)}`,
+          'DELETE',
+        );
+        setAdminUsers(res.users);
+        showToast(isEn ? `Account "${username}" removed.` : `Akun "${username}" dihapus.`);
       },
     });
   };
@@ -696,15 +756,12 @@ export default function App() {
       ],
       confirmLabel: isEn ? 'Save Default Dues' : 'Simpan Default Iuran',
       onConfirm: async () => {
-        const res = await apiMutate<{ state: PublicAppState; allowedEmails: string[] }>(
+        const res = await apiMutate<{ state: PublicAppState }>(
           '/api/settings',
           'PATCH',
           { monthlyDuesAmount: nextAmount },
         );
         setAppState(res.state);
-        if (res.allowedEmails?.length) {
-          setAllowedEmails(res.allowedEmails);
-        }
         showToast(
           isEn
             ? `Default monthly dues updated to ${formatRupiah(nextAmount)}.`
@@ -1147,7 +1204,7 @@ export default function App() {
             {appState.isPengurus && accessToken ? (
               <button
                 type="button"
-                onClick={() => void handleGoogleLogout()}
+                onClick={() => void handleAdminLogout()}
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5 text-slate-500" />
@@ -2807,12 +2864,17 @@ export default function App() {
         {appState.isPengurus && activeTab === 'pengaturan' && (
           <SettingsPanel
             state={appState}
-            googleEmail={googleEmail}
-            allowedEmails={allowedEmails}
+            activeUsername={adminUser?.username ?? null}
+            activeDisplayName={adminUser?.displayName ?? null}
+            adminUsers={adminUsers}
+            hasEnvAdmin={hasEnvAdmin}
             lang={lang}
             onSaveSettings={handleSaveSettings}
+            onCreateAdminUser={handleCreateAdminUser}
+            onChangeAdminPassword={handleChangeAdminPassword}
+            onDeleteAdminUser={handleDeleteAdminUser}
             onOpenCategoryManager={(type) => setCatManager({ open: true, type })}
-            onGoogleLogout={handleGoogleLogout}
+            onAdminLogout={handleAdminLogout}
           />
         )}
       </main>
@@ -2866,11 +2928,12 @@ export default function App() {
         open={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
         state={appState}
-        googleEmail={googleEmail}
-        hasGoogleToken={Boolean(accessToken)}
+        adminUsername={adminUser?.username ?? null}
+        hasSessionToken={Boolean(accessToken)}
         lang={lang}
-        onGoogleLogin={handleGoogleLogin}
-        onGoogleLogout={handleGoogleLogout}
+        onCredentialLogin={handleCredentialLogin}
+        onFirstAdminSetup={handleFirstAdminSetup}
+        onAdminLogout={handleAdminLogout}
       />
 
       <TransactionModal

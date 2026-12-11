@@ -1,69 +1,143 @@
-import { LogOut, Settings2, ShieldCheck, Tags } from 'lucide-react';
+import { KeyRound, LogOut, Settings2, ShieldCheck, Tags, Trash2, UserPlus, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AppLang } from '../lib/format.ts';
-import type { CommunitySettings, PublicAppState, TransactionType } from '../types.ts';
+import type {
+  CommunitySettings,
+  PublicAdminUser,
+  PublicAppState,
+  TransactionType,
+} from '../types.ts';
 
 interface SettingsPanelProps {
   state: PublicAppState;
-  googleEmail: string | null;
-  allowedEmails: string[];
+  activeUsername: string | null;
+  activeDisplayName: string | null;
+  adminUsers: PublicAdminUser[];
+  hasEnvAdmin: boolean;
   lang: AppLang;
-  onSaveSettings: (
-    nextSettings: Partial<CommunitySettings>,
-    nextAllowedEmails: string[],
-  ) => void;
+  onSaveSettings: (nextSettings: Partial<CommunitySettings>) => void;
+  onCreateAdminUser: (username: string, displayName: string, password: string) => Promise<void>;
+  onChangeAdminPassword: (username: string, password: string) => Promise<void>;
+  onDeleteAdminUser: (username: string) => Promise<void>;
   onOpenCategoryManager: (type: TransactionType) => void;
-  onGoogleLogout: () => Promise<void>;
+  onAdminLogout: () => Promise<void>;
 }
 
 export function SettingsPanel({
   state,
-  googleEmail,
-  allowedEmails,
+  activeUsername,
+  activeDisplayName,
+  adminUsers,
+  hasEnvAdmin,
   lang,
   onSaveSettings,
+  onCreateAdminUser,
+  onChangeAdminPassword,
+  onDeleteAdminUser,
   onOpenCategoryManager,
-  onGoogleLogout,
+  onAdminLogout,
 }: SettingsPanelProps) {
   const isEn = lang === 'en';
   const [duesAmount, setDuesAmount] = useState(String(state.settings.monthlyDuesAmount));
   const [treasurerName, setTreasurerName] = useState(state.settings.treasurerName);
   const [bankInfo, setBankInfo] = useState(state.settings.bankInfo);
-  const [emailsText, setEmailsText] = useState(allowedEmails.join(', '));
+
+  const [newUsername, setNewUsername] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [userBusy, setUserBusy] = useState(false);
+  const [userError, setUserError] = useState('');
+
+  const [editingPasswordUser, setEditingPasswordUser] = useState<string | null>(null);
+  const [replacementPassword, setReplacementPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
 
   useEffect(() => {
     setDuesAmount(String(state.settings.monthlyDuesAmount));
     setTreasurerName(state.settings.treasurerName);
     setBankInfo(state.settings.bankInfo);
-    setEmailsText(allowedEmails.join(', '));
   }, [
     state.settings.monthlyDuesAmount,
     state.settings.treasurerName,
     state.settings.bankInfo,
-    allowedEmails,
   ]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const parsedAmount = Number.parseInt(duesAmount, 10);
-    const emails = emailsText
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    onSaveSettings(
-      {
-        monthlyDuesAmount:
-          Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 150000,
-        treasurerName: treasurerName.trim(),
-        bankInfo: bankInfo.trim(),
-      },
-      emails,
-    );
+    onSaveSettings({
+      monthlyDuesAmount:
+        Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 150000,
+      treasurerName: treasurerName.trim(),
+      bankInfo: bankInfo.trim(),
+    });
+  };
+
+  const handleAddUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserError('');
+    const cleanUser = newUsername.trim();
+    if (cleanUser.length < 3) {
+      setUserError(
+        isEn ? 'Username must be at least 3 characters.' : 'Username minimal 3 karakter.',
+      );
+      return;
+    }
+    if (newPassword.length < 6) {
+      setUserError(
+        isEn ? 'Password must be at least 6 characters.' : 'Password minimal 6 karakter.',
+      );
+      return;
+    }
+
+    setUserBusy(true);
+    try {
+      await onCreateAdminUser(cleanUser, newDisplayName.trim() || cleanUser, newPassword);
+      setNewUsername('');
+      setNewDisplayName('');
+      setNewPassword('');
+    } catch (err) {
+      setUserError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to add admin user.'
+            : 'Gagal menambah akun pengurus.',
+      );
+    } finally {
+      setUserBusy(false);
+    }
+  };
+
+  const handleUpdatePassword = async (username: string) => {
+    setUserError('');
+    if (replacementPassword.length < 6) {
+      setUserError(
+        isEn ? 'New password must be at least 6 characters.' : 'Password baru minimal 6 karakter.',
+      );
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      await onChangeAdminPassword(username, replacementPassword);
+      setEditingPasswordUser(null);
+      setReplacementPassword('');
+    } catch (err) {
+      setUserError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to update password.'
+            : 'Gagal memperbarui password.',
+      );
+    } finally {
+      setPasswordBusy(false);
+    }
   };
 
   return (
     <div className="space-y-5">
-      {/* Main Dues & Admin Settings Card */}
+      {/* Main Dues & Treasurer Settings Card */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xs">
         <div className="flex items-start gap-3 border-b border-slate-200 pb-4">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
@@ -75,8 +149,8 @@ export function SettingsPanel({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               {isEn
-                ? 'Configure default monthly dues, payment account info, and authorized admin emails.'
-                : 'Atur nominal iuran bulanan default, rekening kas paguyuban, dan daftar email pengurus.'}
+                ? 'Configure default monthly dues, treasurer name, and payment account info.'
+                : 'Atur nominal iuran bulanan default, nama bendahara, dan rekening kas paguyuban.'}
             </p>
           </div>
         </div>
@@ -128,21 +202,6 @@ export function SettingsPanel({
                 className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
               />
             </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-700">
-                {isEn
-                  ? 'Authorized Admin Emails (Comma-separated)'
-                  : 'Email Pengurus yang Diizinkan Mengedit (Pisahkan dengan koma)'}
-              </label>
-              <input
-                type="text"
-                value={emailsText}
-                onChange={(e) => setEmailsText(e.target.value)}
-                placeholder="bendahara@gmail.com, ketua@gmail.com"
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
-              />
-            </div>
           </div>
 
           <div className="flex justify-end pt-2">
@@ -154,6 +213,185 @@ export function SettingsPanel({
             </button>
           </div>
         </form>
+      </section>
+
+      {/* Admin Username & Password Management */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-2xs space-y-5">
+        <div className="flex items-start gap-3 border-b border-slate-200 pb-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+            <Users className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="font-display text-base sm:text-lg font-bold text-slate-900">
+              {isEn ? 'Admin Login Accounts' : 'Akun Login Pengurus (User & Password)'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {isEn
+                ? 'Add or manage committee usernames and passwords for signing in.'
+                : 'Tambah atau kelola username dan password pengurus untuk akses login.'}
+            </p>
+          </div>
+        </div>
+
+        {/* Add new admin user form */}
+        <form onSubmit={(e) => void handleAddUser(e)} className="grid gap-3 sm:grid-cols-4 items-end">
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Username
+            </label>
+            <input
+              type="text"
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+              placeholder={isEn ? 'e.g. evinovita' : 'Contoh: evinovita'}
+              required
+              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              {isEn ? 'Display Name' : 'Nama Pengurus'}
+            </label>
+            <input
+              type="text"
+              value={newDisplayName}
+              onChange={(e) => setNewDisplayName(e.target.value)}
+              placeholder={isEn ? 'e.g. Ibu Evi' : 'Contoh: Ibu Evi'}
+              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Password
+            </label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder={isEn ? 'Min. 6 characters' : 'Min. 6 karakter'}
+              required
+              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={userBusy}
+            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            <span>
+              {userBusy
+                ? isEn
+                  ? 'Adding...'
+                  : 'Menambah...'
+                : isEn
+                  ? 'Add Admin'
+                  : 'Tambah Akun'}
+            </span>
+          </button>
+        </form>
+
+        {userError && (
+          <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+            {userError}
+          </p>
+        )}
+
+        {/* List of admin users */}
+        <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/50">
+          {adminUsers.length === 0 ? (
+            <div className="px-4 py-4 text-xs text-slate-500">
+              {hasEnvAdmin
+                ? isEn
+                  ? 'Signed in using server environment admin credentials. You can add additional stored accounts above.'
+                  : 'Saat ini menggunakan akun admin bawaan server. Anda bisa menambahkan akun tambahan di atas.'
+                : isEn
+                  ? 'No stored admin users found.'
+                  : 'Belum ada daftar akun tersimpan.'}
+            </div>
+          ) : (
+            adminUsers.map((u) => {
+              const isSelf = u.username === (activeUsername || state.pengurusEmail);
+              const canDelete = !isSelf && (adminUsers.length > 1 || hasEnvAdmin);
+              const isEditing = editingPasswordUser === u.username;
+
+              return (
+                <div key={u.username} className="p-3.5 sm:px-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900 truncate">
+                          {u.displayName || u.username}
+                        </span>
+                        {isSelf && (
+                          <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[11px] font-medium text-teal-800">
+                            {isEn ? 'Active' : 'Aktif'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono">@{u.username}</div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPasswordUser(isEditing ? null : u.username);
+                          setReplacementPassword('');
+                          setUserError('');
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>{isEn ? 'Change Password' : 'Ubah Password'}</span>
+                      </button>
+
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteAdminUser(u.username)}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{isEn ? 'Remove' : 'Hapus'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isEditing && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <input
+                        type="password"
+                        value={replacementPassword}
+                        onChange={(e) => setReplacementPassword(e.target.value)}
+                        placeholder={isEn ? 'Enter new password (min. 6)' : 'Password baru (min. 6 karakter)'}
+                        className="min-h-[38px] flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={passwordBusy}
+                        onClick={() => void handleUpdatePassword(u.username)}
+                        className="min-h-[38px] rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        {passwordBusy
+                          ? isEn
+                            ? 'Saving...'
+                            : 'Menyimpan...'
+                          : isEn
+                            ? 'Save Password'
+                            : 'Simpan Password'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
       </section>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -204,7 +442,9 @@ export function SettingsPanel({
                 {isEn ? 'Active Admin Account' : 'Akun Pengurus Aktif'}
               </h3>
               <p className="mt-0.5 text-xs font-medium text-slate-700 truncate">
-                {googleEmail || state.pengurusEmail || '-'}
+                {activeDisplayName
+                  ? `${activeDisplayName} (@${activeUsername || state.pengurusEmail || '-'})`
+                  : activeUsername || state.pengurusEmail || '-'}
               </p>
             </div>
           </div>
@@ -212,11 +452,11 @@ export function SettingsPanel({
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => void onGoogleLogout()}
+              onClick={() => void onAdminLogout()}
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>{isEn ? 'Sign Out Google Account' : 'Keluar Akun Google'}</span>
+              <span>{isEn ? 'Sign Out Admin Session' : 'Keluar Sesi Pengurus'}</span>
             </button>
           </div>
         </section>

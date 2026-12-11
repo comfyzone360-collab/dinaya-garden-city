@@ -21,7 +21,24 @@ import {
   toClientState,
   type PersistedStore,
 } from '../shared/storeUtils.ts';
-import type { CashTransaction, DuesPayment, PaymentMethod, Resident } from '../src/types.ts';
+import {
+  generateRuntimeSecretHex,
+  hashPassword,
+  isValidUsername,
+  normalizeUsername,
+  signSessionToken,
+  timingSafeEqualStrings,
+  verifyPassword,
+  verifySessionToken,
+} from '../shared/authUtils.ts';
+import type {
+  AdminUserRecord,
+  CashTransaction,
+  DuesPayment,
+  PaymentMethod,
+  PublicAdminUser,
+  Resident,
+} from '../src/types.ts';
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
@@ -35,20 +52,44 @@ interface AssetFetcher {
 export interface Env {
   DINAYA_KV?: KVNamespace;
   ASSETS: AssetFetcher;
+  SESSION_SECRET?: string;
+  ADMIN_USERNAME?: string;
+  ADMIN_PASSWORD?: string;
+  PENGURUS_PASSCODE?: string;
 }
 
-interface VerifiedGoogleUser {
+interface VerifiedAdminUser {
   email: string;
-  emailVerified: boolean;
   name: string;
-  cachedUntil: number;
 }
 
 const KV_STORE_KEY = 'dinaya_store_v1';
 const MAX_JSON_BYTES = 262_144;
 const SEED_CSV_PATH = '/assets/aistudio/Data_Warga_Dinaya_Garden_City_de72e015.csv';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const RUNTIME_SESSION_SECRET = generateRuntimeSecretHex();
 
-const tokenCache = new Map<string, VerifiedGoogleUser>();
+function getSessionSecret(env: Env): string {
+  return (env.SESSION_SECRET || '').trim() || RUNTIME_SESSION_SECRET;
+}
+
+function getEnvAdminCredentials(env: Env): { username: string; password: string } | null {
+  const password = (env.ADMIN_PASSWORD || env.PENGURUS_PASSCODE || '').trim();
+  if (!password) return null;
+  const rawUser = normalizeUsername(env.ADMIN_USERNAME || 'admin');
+  return {
+    username: isValidUsername(rawUser) ? rawUser : 'admin',
+    password,
+  };
+}
+
+function toPublicAdminUsers(users: AdminUserRecord[] = []): PublicAdminUser[] {
+  return users.map((u) => ({
+    username: u.username,
+    displayName: u.displayName,
+    createdAt: u.createdAt,
+  }));
+}
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -163,9 +204,11 @@ async function saveKvStore(env: Env, store: PersistedStore): Promise<void> {
   await env.DINAYA_KV.put(KV_STORE_KEY, JSON.stringify(store));
 }
 
-async function verifyGoogleBearerToken(
+async function verifySessionBearerToken(
   request: Request,
-): Promise<{ token: string; user: VerifiedGoogleUser } | null> {
+  store: PersistedStore,
+  env: Env,
+): Promise<{ token: string; user: VerifiedAdminUser } | null> {
   const authHeader = request.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -175,82 +218,54 @@ async function verifyGoogleBearerToken(
     return null;
   }
 
-  const cached = tokenCache.get(token);
-  if (cached && cached.cachedUntil > Date.now()) {
-    return { token, user: cached };
-  }
-
-  try {
-    const res = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) {
-      tokenCache.delete(token);
-      return null;
-    }
-    const info = (await res.json()) as {
-      email?: string;
-      email_verified?: boolean;
-      name?: string;
-    };
-    if (!info.email || info.email_verified !== true) {
-      return null;
-    }
-    const verified: VerifiedGoogleUser = {
-      email: info.email.toLowerCase(),
-      emailVerified: true,
-      name: info.name || info.email,
-      cachedUntil: Date.now() + 60_000,
-    };
-    if (tokenCache.size >= 200) {
-      const oldestKey = tokenCache.keys().next().value;
-      if (oldestKey) tokenCache.delete(oldestKey);
-    }
-    tokenCache.set(token, verified);
-    return { token, user: verified };
-  } catch {
+  const verified = await verifySessionToken(token, getSessionSecret(env));
+  if (!verified) {
     return null;
   }
-}
 
-function isUserAllowedPengurus(store: PersistedStore, email: string): boolean {
-  if (!store.spreadsheet) {
-    return true;
+  const envAdmin = getEnvAdminCredentials(env);
+  if (envAdmin && verified.username === envAdmin.username) {
+    return {
+      token,
+      user: {
+        email: envAdmin.username,
+        name: verified.displayName || envAdmin.username,
+      },
+    };
   }
-  const allowed = store.spreadsheet.allowedEmails.map((e) => e.toLowerCase());
-  return allowed.includes(email.toLowerCase());
+
+  const matched = (store.adminUsers ?? []).find((u) => u.username === verified.username);
+  if (!matched) {
+    return null;
+  }
+
+  return {
+    token,
+    user: {
+      email: matched.username,
+      name: matched.displayName || matched.username,
+    },
+  };
 }
 
 async function requirePengurus(
   request: Request,
   store: PersistedStore,
+  env: Env,
 ): Promise<
-  | { ok: true; token: string; user: VerifiedGoogleUser }
+  | { ok: true; token: string; user: VerifiedAdminUser }
   | { ok: false; response: Response }
 > {
-  const auth = await verifyGoogleBearerToken(request);
+  const auth = await verifySessionBearerToken(request, store, env);
   if (!auth) {
     return {
       ok: false,
       response: jsonResponse(
         {
-          error:
-            'Sesi Google tidak valid atau telah berakhir. Silakan masuk ulang dengan akun Google.',
+          error: 'Sesi login tidak valid atau telah berakhir. Silakan login kembali.',
           code: 'AUTH_REQUIRED',
         },
         401,
-      ),
-    };
-  }
-  if (!isUserAllowedPengurus(store, auth.user.email)) {
-    return {
-      ok: false,
-      response: jsonResponse(
-        {
-          error: `Akun ${auth.user.email} tidak terdaftar sebagai pengurus Dinaya Garden City.`,
-          code: 'FORBIDDEN_PENGURUS',
-        },
-        403,
       ),
     };
   }
@@ -260,10 +275,11 @@ async function requirePengurus(
 async function syncStoreSafely(
   store: PersistedStore,
   directWriter: (spreadsheetId: string) => Promise<void>,
+  token?: string,
 ): Promise<void> {
   if (!store.spreadsheet) return;
   try {
-    if (store.spreadsheet.spreadsheetId) {
+    if (token && !token.startsWith('dny.') && store.spreadsheet.spreadsheetId) {
       await directWriter(store.spreadsheet.spreadsheetId);
       store.spreadsheet.lastSyncedAt = new Date().toISOString();
       return;
@@ -332,22 +348,290 @@ export default {
     }
 
     if (pathname === '/api/state' && method === 'GET') {
-      const auth = await verifyGoogleBearerToken(request);
-      const isPengurus = Boolean(auth && isUserAllowedPengurus(store, auth.user.email));
+      const auth = await verifySessionBearerToken(request, store, env);
+      const isPengurus = Boolean(auth);
       const pengurusEmail = auth?.user.email ?? null;
       return jsonResponse(toClientState(store, isPengurus, pengurusEmail));
     }
 
-    if (pathname === '/api/pengurus/meta' && method === 'GET') {
-      const auth = await requirePengurus(request, store);
+    if (pathname === '/api/auth/status' && method === 'GET') {
+      const envAdmin = getEnvAdminCredentials(env);
+      return jsonResponse({
+        hasAdmins: (store.adminUsers ?? []).length > 0 || Boolean(envAdmin),
+        hasEnvAdmin: Boolean(envAdmin),
+      });
+    }
+
+    if (pathname === '/api/auth/setup' && method === 'POST') {
+      const envAdmin = getEnvAdminCredentials(env);
+      if (envAdmin || (store.adminUsers ?? []).length > 0) {
+        return jsonResponse(
+          { error: 'Akun admin sudah terdaftar. Silakan login menggunakan username dan password.' },
+          409,
+        );
+      }
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const username = normalizeUsername(body.username);
+      const displayName = cleanStr(body.displayName, 80) || username;
+      const password = typeof body.password === 'string' ? body.password : '';
+
+      if (!isValidUsername(username)) {
+        return jsonResponse(
+          {
+            error:
+              'Username minimal 3 karakter dan hanya boleh huruf, angka, titik, garis bawah, tanda hubung, atau @.',
+          },
+          400,
+        );
+      }
+      if (password.length < 6 || password.length > 128) {
+        return jsonResponse({ error: 'Password minimal 6 karakter.' }, 400);
+      }
+
+      const { saltHex, hashHex } = await hashPassword(password);
+      const now = new Date().toISOString();
+      const newAdmin: AdminUserRecord = {
+        username,
+        displayName,
+        passwordHash: hashHex,
+        salt: saltHex,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.adminUsers = [newAdmin];
+      appendAuditLog(store, {
+        actorEmail: username,
+        entity: 'pengaturan',
+        action: 'tambah',
+        targetId: username,
+        summary: `Membuat akun admin pertama (${username})`,
+        details: `Nama tampilan: ${displayName}`,
+      });
+      await saveKvStore(env, store);
+
+      const token = await signSessionToken(
+        { username, displayName, exp: Date.now() + SESSION_TTL_MS },
+        getSessionSecret(env),
+      );
+      return jsonResponse({
+        token,
+        user: { username, displayName },
+        state: toClientState(store, true, username),
+        adminUsers: toPublicAdminUsers(store.adminUsers),
+      });
+    }
+
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const username = normalizeUsername(body.username);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!username || !password) {
+        return jsonResponse({ error: 'Username dan password wajib diisi.' }, 400);
+      }
+
+      const envAdmin = getEnvAdminCredentials(env);
+      if (envAdmin && username === envAdmin.username) {
+        if (!timingSafeEqualStrings(password, envAdmin.password)) {
+          return jsonResponse({ error: 'Username atau password salah.' }, 401);
+        }
+        const token = await signSessionToken(
+          {
+            username: envAdmin.username,
+            displayName: envAdmin.username,
+            exp: Date.now() + SESSION_TTL_MS,
+          },
+          getSessionSecret(env),
+        );
+        return jsonResponse({
+          token,
+          user: { username: envAdmin.username, displayName: envAdmin.username },
+          state: toClientState(store, true, envAdmin.username),
+        });
+      }
+
+      const found = (store.adminUsers ?? []).find((u) => u.username === username);
+      if (!found) {
+        return jsonResponse({ error: 'Username atau password salah.' }, 401);
+      }
+      const valid = await verifyPassword(password, found.salt, found.passwordHash);
+      if (!valid) {
+        return jsonResponse({ error: 'Username atau password salah.' }, 401);
+      }
+
+      const token = await signSessionToken(
+        {
+          username: found.username,
+          displayName: found.displayName || found.username,
+          exp: Date.now() + SESSION_TTL_MS,
+        },
+        getSessionSecret(env),
+      );
+      return jsonResponse({
+        token,
+        user: { username: found.username, displayName: found.displayName || found.username },
+        state: toClientState(store, true, found.username),
+      });
+    }
+
+    if (pathname === '/api/auth/users' && method === 'GET') {
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
+      const envAdmin = getEnvAdminCredentials(env);
+      return jsonResponse({
+        users: toPublicAdminUsers(store.adminUsers ?? []),
+        hasEnvAdmin: Boolean(envAdmin),
+      });
+    }
+
+    if (pathname === '/api/auth/users' && method === 'POST') {
+      const auth = await requirePengurus(request, store, env);
+      if (!auth.ok) return auth.response;
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.data;
+
+      const username = normalizeUsername(body.username);
+      const displayName = cleanStr(body.displayName, 80) || username;
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!isValidUsername(username)) {
+        return jsonResponse(
+          {
+            error:
+              'Username minimal 3 karakter dan hanya boleh huruf, angka, titik, garis bawah, tanda hubung, atau @.',
+          },
+          400,
+        );
+      }
+      if (password.length < 6 || password.length > 128) {
+        return jsonResponse({ error: 'Password minimal 6 karakter.' }, 400);
+      }
+
+      const envAdmin = getEnvAdminCredentials(env);
+      const users = [...(store.adminUsers ?? [])];
+      if (
+        (envAdmin && envAdmin.username === username) ||
+        users.some((u) => u.username === username)
+      ) {
+        return jsonResponse({ error: `Username "${username}" sudah terdaftar.` }, 409);
+      }
+
+      const { saltHex, hashHex } = await hashPassword(password);
+      const now = new Date().toISOString();
+      users.push({
+        username,
+        displayName,
+        passwordHash: hashHex,
+        salt: saltHex,
+        createdAt: now,
+        updatedAt: now,
+      });
+      store.adminUsers = users;
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'pengaturan',
+        action: 'tambah',
+        targetId: username,
+        summary: `Menambah akun pengurus (${username})`,
+        details: `Nama: ${displayName}`,
+      });
+      await saveKvStore(env, store);
+      return jsonResponse({ users: toPublicAdminUsers(users) });
+    }
+
+    if (
+      pathname.startsWith('/api/auth/users/') &&
+      pathname.endsWith('/password') &&
+      method === 'PATCH'
+    ) {
+      const auth = await requirePengurus(request, store, env);
+      if (!auth.ok) return auth.response;
+      const parsed = await parseJsonBody(request);
+      if (!parsed.ok) return parsed.response;
+
+      const rawUser = pathname.slice('/api/auth/users/'.length, -'/password'.length);
+      const targetUsername = normalizeUsername(decodeURIComponent(rawUser));
+      const newPassword = typeof parsed.data.password === 'string' ? parsed.data.password : '';
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return jsonResponse({ error: 'Password baru minimal 6 karakter.' }, 400);
+      }
+
+      const users = [...(store.adminUsers ?? [])];
+      const idx = users.findIndex((u) => u.username === targetUsername);
+      if (idx === -1) {
+        return jsonResponse({ error: 'Akun pengurus tidak ditemukan.' }, 404);
+      }
+
+      const { saltHex, hashHex } = await hashPassword(newPassword);
+      users[idx] = {
+        ...users[idx],
+        passwordHash: hashHex,
+        salt: saltHex,
+        updatedAt: new Date().toISOString(),
+      };
+      store.adminUsers = users;
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'pengaturan',
+        action: 'ubah',
+        targetId: targetUsername,
+        summary: `Memperbarui password akun (${targetUsername})`,
+        details: 'Password diperbarui oleh admin',
+      });
+      await saveKvStore(env, store);
+      return jsonResponse({ users: toPublicAdminUsers(users) });
+    }
+
+    if (pathname.startsWith('/api/auth/users/') && method === 'DELETE') {
+      const auth = await requirePengurus(request, store, env);
+      if (!auth.ok) return auth.response;
+
+      const rawUser = pathname.slice('/api/auth/users/'.length);
+      const targetUsername = normalizeUsername(decodeURIComponent(rawUser));
+      if (targetUsername === auth.user.email) {
+        return jsonResponse({ error: 'Tidak dapat menghapus akun yang sedang digunakan.' }, 400);
+      }
+
+      const envAdmin = getEnvAdminCredentials(env);
+      const users = [...(store.adminUsers ?? [])];
+      if (!users.some((u) => u.username === targetUsername)) {
+        return jsonResponse({ error: 'Akun pengurus tidak ditemukan.' }, 404);
+      }
+      if (users.length <= 1 && !envAdmin) {
+        return jsonResponse({ error: 'Minimal harus tersisa satu akun admin.' }, 400);
+      }
+
+      store.adminUsers = users.filter((u) => u.username !== targetUsername);
+      appendAuditLog(store, {
+        actorEmail: auth.user.email,
+        entity: 'pengaturan',
+        action: 'hapus',
+        targetId: targetUsername,
+        summary: `Menghapus akun pengurus (${targetUsername})`,
+        details: 'Akses login dicabut',
+      });
+      await saveKvStore(env, store);
+      return jsonResponse({ users: toPublicAdminUsers(store.adminUsers) });
+    }
+
+    if (pathname === '/api/pengurus/meta' && method === 'GET') {
+      const auth = await requirePengurus(request, store, env);
+      if (!auth.ok) return auth.response;
+      const envAdmin = getEnvAdminCredentials(env);
       return jsonResponse({
         allowedEmails: store.spreadsheet?.allowedEmails ?? [auth.user.email],
+        adminUsers: toPublicAdminUsers(store.adminUsers ?? []),
+        hasEnvAdmin: Boolean(envAdmin),
       });
     }
 
     if (pathname === '/api/sheets/create' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -400,7 +684,7 @@ export default {
     }
 
     if (pathname === '/api/sheets/connect' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -474,7 +758,7 @@ export default {
     }
 
     if (pathname === '/api/sheets/sync' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       if (!store.spreadsheet) {
@@ -519,7 +803,7 @@ export default {
     }
 
     if (pathname === '/api/sheets/push' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       if (!store.spreadsheet) {
@@ -553,7 +837,7 @@ export default {
     }
 
     if (pathname === '/api/apps-script/connect' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -630,7 +914,7 @@ export default {
     }
 
     if (pathname === '/api/apps-script/pull' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -695,7 +979,7 @@ export default {
     }
 
     if (pathname === '/api/apps-script/push' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -750,7 +1034,7 @@ export default {
     }
 
     if (pathname === '/api/dues/toggle' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -876,8 +1160,10 @@ export default {
         });
       }
 
-      await syncStoreSafely(store, (spreadsheetId) =>
-        writeLedgerTabsToSheet(auth.token, spreadsheetId, store),
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) => writeLedgerTabsToSheet(auth.token, spreadsheetId, store),
+        auth.token,
       );
 
       await saveKvStore(env, store);
@@ -888,7 +1174,7 @@ export default {
     }
 
     if (pathname === '/api/transactions' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -953,12 +1239,16 @@ export default {
         details: `${description} · Rp ${amount.toLocaleString('id-ID')} (${txMethod}) · ${newTx.counterparty}`,
       });
 
-      await syncStoreSafely(store, async (spreadsheetId) => {
-        await writeLedgerTabsToSheet(auth.token, spreadsheetId, store);
-        if (settingsChanged) {
-          await writeSettingsTabToSheet(auth.token, spreadsheetId, store.settings);
-        }
-      });
+      await syncStoreSafely(
+        store,
+        async (spreadsheetId) => {
+          await writeLedgerTabsToSheet(auth.token, spreadsheetId, store);
+          if (settingsChanged) {
+            await writeSettingsTabToSheet(auth.token, spreadsheetId, store.settings);
+          }
+        },
+        auth.token,
+      );
 
       await saveKvStore(env, store);
       return jsonResponse({
@@ -968,7 +1258,7 @@ export default {
     }
 
     if (pathname.startsWith('/api/transactions/') && method === 'DELETE') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const rawId = pathname.slice('/api/transactions/'.length);
@@ -989,8 +1279,10 @@ export default {
         details: `${existing.description} · Rp ${existing.amount.toLocaleString('id-ID')} (${existing.date})`,
       });
 
-      await syncStoreSafely(store, (spreadsheetId) =>
-        writeLedgerTabsToSheet(auth.token, spreadsheetId, store),
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) => writeLedgerTabsToSheet(auth.token, spreadsheetId, store),
+        auth.token,
       );
 
       await saveKvStore(env, store);
@@ -998,7 +1290,7 @@ export default {
     }
 
     if (pathname === '/api/residents' && method === 'POST') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -1047,8 +1339,11 @@ export default {
         details: `Status: ${newResident.statusRumah}${newResident.namaPengontrak ? ` · Pengontrak: ${newResident.namaPengontrak}` : ''}`,
       });
 
-      await syncStoreSafely(store, (spreadsheetId) =>
-        writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+        auth.token,
       );
 
       await saveKvStore(env, store);
@@ -1059,7 +1354,7 @@ export default {
     }
 
     if (pathname.startsWith('/api/residents/') && method === 'PATCH') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -1130,8 +1425,11 @@ export default {
         details: changes.join(' · ') || 'Pembaruan profil unit',
       });
 
-      await syncStoreSafely(store, (spreadsheetId) =>
-        writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeResidentsTabToSheet(auth.token, spreadsheetId, store.residents, store.auditLogs),
+        auth.token,
       );
 
       await saveKvStore(env, store);
@@ -1142,7 +1440,7 @@ export default {
     }
 
     if (pathname === '/api/settings' && method === 'PATCH') {
-      const auth = await requirePengurus(request, store);
+      const auth = await requirePengurus(request, store, env);
       if (!auth.ok) return auth.response;
 
       const parsed = await parseJsonBody(request);
@@ -1200,8 +1498,11 @@ export default {
         details: `Iuran: Rp ${store.settings.monthlyDuesAmount.toLocaleString('id-ID')} · Bendahara: ${store.settings.treasurerName || '-'}`,
       });
 
-      await syncStoreSafely(store, (spreadsheetId) =>
-        writeSettingsTabToSheet(auth.token, spreadsheetId, store.settings, store.auditLogs),
+      await syncStoreSafely(
+        store,
+        (spreadsheetId) =>
+          writeSettingsTabToSheet(auth.token, spreadsheetId, store.settings, store.auditLogs),
+        auth.token,
       );
 
       await saveKvStore(env, store);

@@ -1,6 +1,7 @@
 import {
   KAS_KELUAR_CATEGORIES,
   KAS_MASUK_CATEGORIES,
+  type AdminUserRecord,
   type AuditAction,
   type AuditEntity,
   type AuditLogEntry,
@@ -19,6 +20,7 @@ export interface PersistedStore {
   auditLogs: AuditLogEntry[];
   settings: CommunitySettings;
   spreadsheet: SpreadsheetConfig | null;
+  adminUsers?: AdminUserRecord[];
 }
 
 export const DEFAULT_APPS_SCRIPT_URL =
@@ -54,6 +56,7 @@ export function createDefaultStoreFromResidents(residents: Resident[]): Persiste
       lastSyncedAt: '',
       appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
     },
+    adminUsers: [],
   };
 }
 
@@ -86,6 +89,16 @@ export function normalizeLoadedStore(
       }
     : fallback.spreadsheet;
 
+  const adminUsers: AdminUserRecord[] = Array.isArray(parsed.adminUsers)
+    ? parsed.adminUsers.filter(
+        (u): u is AdminUserRecord =>
+          Boolean(u) &&
+          typeof u.username === 'string' &&
+          typeof u.passwordHash === 'string' &&
+          typeof u.salt === 'string',
+      )
+    : [];
+
   return {
     residents:
       Array.isArray(parsed.residents) && parsed.residents.length > 0
@@ -96,6 +109,7 @@ export function normalizeLoadedStore(
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     settings: mergedSettings,
     spreadsheet,
+    adminUsers,
   };
 }
 
